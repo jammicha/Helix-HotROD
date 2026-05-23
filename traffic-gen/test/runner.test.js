@@ -129,7 +129,7 @@ describe('runner — sustained mode', () => {
   });
 
   test('stop() on a not-running scenario is a no-op', () => {
-    expect(() => runner.stop('happy_path')).not.toThrow();
+    expect(() => runner.stop('baseline')).not.toThrow();
   });
 });
 

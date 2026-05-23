@@ -111,7 +111,7 @@ A separate service at <http://localhost:8086> that fires curated traffic pattern
 
 | Scenario | Mode | Demonstrates |
 |---|---|---|
-| `happy_path` | sustained | Steady healthy baseline traffic |
+| `baseline` | sustained | Steady valid traffic — surfaces hotrod's natural baseline latency and 1-in-5 Redis flake |
 | `error_storm` | sustained | Error spans, 500 propagation |
 | `flaky_downstream` | sustained | Built-in 1-in-5 Redis timeout |
 | `black_friday` | burst | MySQL mutex queueing on one customer |

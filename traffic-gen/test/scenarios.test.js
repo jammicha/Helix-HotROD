@@ -7,7 +7,7 @@ const VALID_IDS = [123, 567, 392, 731];
 describe('scenarios catalog', () => {
   test('exports all 7 scenarios from spec §4', () => {
     expect(SCENARIO_IDS).toEqual([
-      'happy_path',
+      'baseline',
       'error_storm',
       'flaky_downstream',
       'black_friday',
@@ -35,8 +35,8 @@ describe('scenarios catalog', () => {
 });
 
 describe('nextCall — customer-id strategy', () => {
-  test('happy_path returns only valid customer ids', () => {
-    const s = getScenario('happy_path');
+  test('baseline returns only valid customer ids', () => {
+    const s = getScenario('baseline');
     for (let i = 0; i < 50; i++) {
       expect(VALID_IDS).toContain(s.nextCall(i).customerId);
     }
@@ -49,7 +49,7 @@ describe('nextCall — customer-id strategy', () => {
     }
   });
 
-  test('flaky_downstream returns valid ids (same pool as happy_path)', () => {
+  test('flaky_downstream returns valid ids (same pool as baseline)', () => {
     const s = getScenario('flaky_downstream');
     for (let i = 0; i < 50; i++) {
       expect(VALID_IDS).toContain(s.nextCall(i).customerId);
@@ -99,8 +99,8 @@ describe('nextCall — customer-id strategy', () => {
 });
 
 describe('defaults', () => {
-  test('happy_path has sustained defaults', () => {
-    expect(getScenario('happy_path').defaults.sustained).toEqual({ rps: 2, duration: 'forever' });
+  test('baseline has sustained defaults', () => {
+    expect(getScenario('baseline').defaults.sustained).toEqual({ rps: 2, duration: 'forever' });
   });
 
   test('black_friday burst defaults: high concurrency, single customer', () => {

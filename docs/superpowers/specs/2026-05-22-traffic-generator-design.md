@@ -92,12 +92,12 @@ changes required.
 
 | ID | Mode | Customer ID strategy | Demonstrates |
 |---|---|---|---|
-| `happy_path` | sustained | random from `[123, 567, 392, 731]` | Steady healthy baseline traffic |
+| `baseline` | sustained | random from `[123, 567, 392, 731]` | Steady valid traffic — hotrod's natural ~300ms MySQL baseline and 1-in-5 Redis flake surface naturally |
 | `error_storm` | sustained | random from `[999, 998, 997, 0, -1]` (all invalid) | Error spans, log correlation, 500 propagation |
 | `flaky_downstream` | sustained | valid IDs | Hotrod's built-in 1-in-5 Redis `GetDriver` timeout, surfaced via sustained load |
 | `black_friday` | burst | **same** valid ID across all calls | MySQL mutex queueing on the customer service — the canonical hotrod baggage-propagation demo |
 | `route_saturation` | burst | **varied** valid IDs | Saturates the frontend route worker pool (size 3 by default) — late route calls queue, visible in span timing |
-| `mixed_load` | sustained | per-tick weighted pick: 85% `happy_path`, 10% `error_storm`, 5% `route_saturation` | Ambient demo traffic — "what production looks like" |
+| `mixed_load` | sustained | per-tick weighted pick: 85% `baseline`, 10% `error_storm`, 5% `route_saturation` | Ambient demo traffic — "what production looks like" |
 | `cascading_failure` | ramp | varied valid IDs, concurrency ramps `1 → 50` over `rampDuration` (default 60s) | p99 explosion in real time |
 
 ### Why `route_saturation` doesn't need a hotrod patch
@@ -148,7 +148,7 @@ A single `runner` drives all scenarios. Responsibilities:
 
 - **Burst:** `Promise.all` wrapped in `p-limit(concurrency)` to honor
   per-scenario concurrency (defaults: `black_friday: 10`, `route_saturation: 30`,
-  `happy_path: 1`).
+  `baseline: 1`).
 - **Sustained:** `setInterval(fire, 1000/rps)`. Each tick calls `fire()` with
   `void` (no await); counter increments on send, decrements on response/error.
 - **Ramp (`cascading_failure`):** sustained with `rps` recomputed each tick as
@@ -273,7 +273,7 @@ Express, JSON. No auth (local-only tool).
       "last_run_id": "01HXX..",
       "last_run_at": "2026-05-22T20:01:33Z"
     },
-    "happy_path": { "active": false, "mode": "burst", "last_run_at": "..." }
+    "baseline": { "active": false, "mode": "sustained", "last_run_at": "..." }
   },
   "history": [
     { "run_id": "01HXX..", "scenario_id": "error_storm", "started_at": "...", "ended_at": null, "jaeger_url": "http://localhost:16686/..." }

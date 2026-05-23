@@ -20,11 +20,11 @@ cd /Users/jammicha/dev/jaeger-hotrod
 docker compose ps                       # all containers should show Up
 curl -sf http://localhost:8086/api/health > /dev/null && echo "traffic-gen OK"
 curl -sf http://localhost:16686         > /dev/null && echo "jaeger OK"
-# Helix gateway forwarding — toggle happy_path on briefly and watch the collector forward
+# Helix gateway forwarding — toggle baseline on briefly and watch the collector forward
 curl -sS -X POST -H 'content-type: application/json' -d '{}' \
-  http://localhost:8086/api/scenarios/happy_path/run > /dev/null
+  http://localhost:8086/api/scenarios/baseline/run > /dev/null
 sleep 5
-curl -sS -X POST http://localhost:8086/api/scenarios/happy_path/stop > /dev/null
+curl -sS -X POST http://localhost:8086/api/scenarios/baseline/stop > /dev/null
 docker logs jaeger-hotrod-otel-collector-1 --tail 5 | grep -i 'helix_sidecar' && echo "helix forward OK"
 ```
 
@@ -41,7 +41,7 @@ If anything's red, fix it BEFORE joining the call. `docker compose up -d --build
 
 ### 3. Pre-warm
 
-Toggle `happy_path` on for ~30 seconds 5 minutes before the call, then off. Why: first request has cold-start latency (JIT, connection pools); subsequent runs look clean. Don't let your audience see a 3s baseline trace and think it's representative.
+Toggle `baseline` on for ~30 seconds 5 minutes before the call, then off. Why: first request has cold-start latency (JIT, connection pools); subsequent runs look clean. Don't let your audience see a 3s baseline trace and think it's representative.
 
 ### 4. Helix AIOps preparation
 
@@ -68,7 +68,7 @@ Toggle `happy_path` on for ~30 seconds 5 minutes before the call, then off. Why:
 
 > "This is a generator I built to simulate user traffic. Seven scenarios. Let's start with the most boring one — Happy Path. Clean requests, valid customers, no errors. This runs as a steady background load — flip it on and we'll have a constant trickle of healthy traffic to look at."
 
-**Toggle `happy_path` ON.**
+**Toggle `baseline` ON.**
 
 Row highlights, pulse dot appears, Activity ticks up at ~2 rps. Leave it running — this is your ambient baseline for the rest of the demo.
 
@@ -215,7 +215,7 @@ For the next 60 seconds, narrate live:
 
 **Worst case: stack is dead 30 seconds before the call.**
 - `docker compose down && docker compose up -d --build`
-- Should be back in 30-45 seconds; pre-warm by toggling happy_path on for ~30s then off
+- Should be back in 30-45 seconds; pre-warm by toggling baseline on for ~30s then off
 - If still broken, do the demo from Helix AIOps using your tenant's existing data — the OTel story is the same even without HotROD
 
 ---
