@@ -31,10 +31,18 @@ services:
       - jaeger
 
   hotrod:
-    image: ${REGISTRY:-}jaegertracing/example-hotrod:${HOTROD_VERSION:-latest}
-    # To run the latest trunk build, find the tag at Docker Hub and use the line below
-    # https://hub.docker.com/r/jaegertracing/example-hotrod-snapshot/tags
-    #image: jaegertracing/example-hotrod-snapshot:0ab8f2fcb12ff0d10830c1ee3bb52b745522db6c
+    # Builds a patched hotrod from upstream jaeger + our overlay (see
+    # Dockerfile.hotrod and PATCHES.md). The local patch wires hotrod
+    # to honor a `tg.clean=1` baggage flag set by the traffic-generator's
+    # `baseline` scenario so baseline traces are free of the intrinsic
+    # 300ms MySQL delay, 1-in-5 Redis flake, and route calc delay.
+    # To revert to the upstream image, comment `build` and uncomment `image`.
+    build:
+      context: .
+      dockerfile: Dockerfile.hotrod
+      args:
+        JAEGER_REF: ${JAEGER_REF:-main}
+    # image: ${REGISTRY:-}jaegertracing/example-hotrod:${HOTROD_VERSION:-latest}
     ports:
       - "8085:8080"
       - "8088:8083"

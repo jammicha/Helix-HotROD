@@ -1,0 +1,54 @@
+# Patched hotrod build
+#
+# Why this file exists:
+#   The upstream hotrod source under examples/hotrod imports from
+#   github.com/jaegertracing/jaeger/internal/* which lives in the parent
+#   jaeger repo. So we can't build hotrod standalone from this dir.
+#
+#   This Dockerfile clones the upstream jaeger repo at JAEGER_REF, then
+#   overlays our patched files from examples/hotrod/ (services/, pkg/,
+#   cmd/, main.go) on top before building. Patches live in services/
+#   customer/database.go, services/driver/redis.go, services/route/
+#   server.go — search for "LOCAL PATCH" markers.
+#
+# Usage:
+#   docker build -f Dockerfile.hotrod -t local-hotrod:patched .
+#   (or via docker-compose, which sets build: { dockerfile: Dockerfile.hotrod })
+#
+# To bump the jaeger version:
+#   docker build -f Dockerfile.hotrod --build-arg JAEGER_REF=v2.14.0 ...
+#
+ARG JAEGER_REF=main
+
+# Use unpinned golang:alpine so we track whatever Go version upstream jaeger
+# currently requires (jaeger@main has been bumping aggressively). If a future
+# upstream change breaks the build, pin here (e.g., golang:1.26-alpine).
+FROM golang:alpine AS build
+RUN apk add --no-cache git
+# Allow Go to auto-download a newer toolchain if go.mod requires it
+ENV GOTOOLCHAIN=auto
+WORKDIR /src
+ARG JAEGER_REF
+RUN git clone --depth 1 --branch ${JAEGER_REF} https://github.com/jaegertracing/jaeger.git . \
+  || git clone --depth 1 https://github.com/jaegertracing/jaeger.git .
+
+# Overlay our patched hotrod files over the upstream snapshot
+COPY services /src/examples/hotrod/services
+COPY pkg /src/examples/hotrod/pkg
+COPY cmd /src/examples/hotrod/cmd
+COPY main.go /src/examples/hotrod/main.go
+
+ARG TARGETARCH
+RUN cd examples/hotrod && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH:-amd64} \
+    go build -o /out/hotrod-linux main.go
+
+FROM alpine:3.23.0 AS cert
+RUN apk add --update --no-cache ca-certificates
+
+FROM scratch
+EXPOSE 8080 8081 8082 8083
+COPY --from=cert /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/hotrod-linux /go/bin/hotrod-linux
+ENTRYPOINT ["/go/bin/hotrod-linux"]
+CMD ["all"]

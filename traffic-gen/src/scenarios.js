@@ -19,8 +19,13 @@ export const scenarios = {
   baseline: {
     id: 'baseline',
     name: 'baseline',
-    description: 'Steady valid traffic — surfaces hotrod’s natural ~300ms MySQL latency and 1-in-5 Redis flake',
+    description: 'Steady, fully healthy traffic — sets tg.clean baggage so hotrod skips its synthetic delay + flake',
     mode: 'sustained',
+    // `clean: true` instructs the runner to set OTel baggage `tg.clean=1`,
+    // which the patched hotrod reads to skip its 300ms MySQL delay,
+    // 1-in-5 Redis flake, and route calc delay. Other scenarios omit it
+    // so their stories (queueing, contention, etc.) stay intact.
+    clean: true,
     defaults: { sustained: { rps: 2, duration: 'forever' } },
     nextCall: () => ({ customerId: pickRandom(VALID_CUSTOMER_IDS) }),
   },
