@@ -76,6 +76,7 @@ function renderRow(s) {
     </td>
     <td class="cell-active"></td>
     <td class="cell-mode">${escape(s.mode)}</td>
+    <td class="cell-knobs">${renderKnobsSummary(s)}</td>
     <td class="cell-runid advanced-only">${renderRunId(s.id, st)}</td>
     <td class="cell-activity">${renderActivity(st)}</td>
     <td class="cell-last">${renderLast(s.id)}</td>
@@ -116,6 +117,25 @@ function renderRow(s) {
 function renderActivity(st) {
   if (!st.active) return '<span class="dim">—</span>';
   return `<span>${st.sent || 0} sent · ${st.errors || 0} errors</span>`;
+}
+
+function renderKnobsSummary(s) {
+  const knobs = getSavedKnobs(s);
+  const defaults = defaultKnobsFor(s);
+  const overridden = Object.keys(knobs).some((k) => String(knobs[k]) !== String(defaults[k]));
+  let str;
+  if (s.mode === 'burst') {
+    str = `${knobs.count} × c${knobs.concurrency}`;
+  } else if (s.mode === 'sustained') {
+    const dur = knobs.duration === 'forever' ? '∞' : `${knobs.duration}s`;
+    str = `${knobs.rps} rps · ${dur}`;
+  } else if (s.mode === 'ramp') {
+    str = `${knobs.baseRps}→${knobs.maxRps} rps / ${knobs.rampDuration}s`;
+  } else {
+    str = '';
+  }
+  const dot = overridden ? ' <span class="knob-modified" title="customized">●</span>' : '';
+  return `${escape(str)}${dot}`;
 }
 
 function renderRunId(scenarioId, st) {

@@ -102,6 +102,10 @@ tbody tr.active { background: #f1edff; }
 .fire-btn[disabled] { background: #d0d4dc; color: #8a8f99; cursor: not-allowed; box-shadow: none; }
 
 .cell-mode { color: #5b6270; font-size: 12px; font-weight: 500; text-transform: lowercase; }
+.cell-knobs {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px; color: #3a3f4a; white-space: nowrap;
+}
 .cell-activity { color: #3a3f4a; }
 .cell-activity .dim { color: #aab0bd; }
 .cell-last { color: #6a7081; font-size: 12px; }
