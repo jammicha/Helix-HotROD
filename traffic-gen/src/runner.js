@@ -7,7 +7,7 @@ import {
   endScenarioRoot,
 } from './otel.js';
 
-export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3 }) {
+export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rolloverMs = 5 * 60 * 1000 }) {
   if (!tracker) throw new Error('tracker is required');
   if (!hotrodUrl) throw new Error('hotrodUrl is required');
 
@@ -106,28 +106,48 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3 }) {
     if (activeAborts.has(scenario.id)) {
       return { status: 'already_running', runId: tracker.scenarioState(scenario.id)?.runId };
     }
-    const runId = mintRunId();
+    const initialRunId = mintRunId();
     const startedAt = new Date().toISOString();
-    tracker.markStart(scenario.id, { runId, mode: modeLabel });
-
-    const rootSpan = startScenarioRoot(scenario.id, { mode: modeLabel, runId, params: { rps, duration } });
     const ctrl = new AbortController();
     activeAborts.set(scenario.id, ctrl);
+    tracker.markStart(scenario.id, { runId: initialRunId, mode: modeLabel });
 
+    let currentRoot = startScenarioRoot(scenario.id, { mode: modeLabel, runId: initialRunId, params: { rps, duration } });
+    let currentRunId = initialRunId;
+    let currentStartedAt = startedAt;
     let iteration = 0;
     const tickStart = Date.now();
 
-    const tick = async () => {
+    function rollover() {
+      if (ctrl.signal.aborted) return;
+      // close prior root, record run, mint new
+      endScenarioRoot(currentRoot, 'completed');
+      const endedAt = new Date().toISOString();
+      tracker.recordRun({ runId: currentRunId, scenarioId: scenario.id, startedAt: currentStartedAt, endedAt });
+      currentRunId = mintRunId();
+      currentStartedAt = new Date().toISOString();
+      tracker.markStart(scenario.id, { runId: currentRunId, mode: modeLabel });
+      currentRoot = startScenarioRoot(scenario.id, { mode: modeLabel, runId: currentRunId, params: { rps, duration } });
+      iteration = 0;
+      scheduleRollover();
+    }
+
+    function scheduleRollover() {
+      const t = setTimeout(rollover, rolloverMs);
+      ctrl.signal.addEventListener('abort', () => clearTimeout(t), { once: true });
+    }
+
+    const tick = () => {
       if (ctrl.signal.aborted) return;
       const currentRps = getRpsAt(Date.now() - tickStart);
       if (currentRps <= 0) return scheduleNext();
       if (!tracker.canReserve(1)) {
-        rootSpan.addEvent('request.refused_safety_cap');
+        currentRoot.addEvent('request.refused_safety_cap');
         return scheduleNext();
       }
       tracker.reserve(1);
-      const { customerId } = scenario.nextCall(iteration++, { runSeed: runId });
-      fireOne({ rootSpan, iteration, customerId, scenarioId: scenario.id })
+      const { customerId } = scenario.nextCall(iteration++, { runSeed: currentRunId });
+      fireOne({ rootSpan: currentRoot, iteration, customerId, scenarioId: scenario.id })
         .catch(() => { tracker.incrementErrors(scenario.id); })
         .finally(() => tracker.release(1));
       scheduleNext();
@@ -141,24 +161,23 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3 }) {
       ctrl.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
     }
 
-    // duration timeout
     if (duration !== 'forever') {
       const ms = Number(duration) * 1000;
       const stopTimer = setTimeout(() => ctrl.abort(), ms);
       ctrl.signal.addEventListener('abort', () => clearTimeout(stopTimer), { once: true });
     }
 
-    // cleanup on abort
     ctrl.signal.addEventListener('abort', () => {
       activeAborts.delete(scenario.id);
       tracker.markStop(scenario.id);
+      endScenarioRoot(currentRoot, 'stopped');
       const endedAt = new Date().toISOString();
-      tracker.recordRun({ runId, scenarioId: scenario.id, startedAt, endedAt });
-      endScenarioRoot(rootSpan, 'stopped');
+      tracker.recordRun({ runId: currentRunId, scenarioId: scenario.id, startedAt: currentStartedAt, endedAt });
     }, { once: true });
 
     scheduleNext();
-    return { status: 'started', runId };
+    scheduleRollover();
+    return { status: 'started', runId: initialRunId };
   }
 
   return {

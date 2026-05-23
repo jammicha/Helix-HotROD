@@ -172,3 +172,35 @@ describe('runner — hotrod unreachable', () => {
     await hr.close();
   });
 });
+
+describe('runner — sustained root-span rollover', () => {
+  test('rolls over the root span after the configured wall-clock interval', async () => {
+    const hr = await startMockHotrod();
+    const tracker = createTracker({ maxInFlight: 100 });
+    // shrink rollover to 200ms so the test isn't slow
+    const runner = createRunner({ tracker, hotrodUrl: hr.url, rolloverMs: 200 });
+    const result = await runner.run(getScenario('error_storm'), { rps: 20, duration: 'forever' });
+    const firstRunId = result.runId;
+    await new Promise((r) => setTimeout(r, 500));
+    const state = tracker.scenarioState('error_storm');
+    expect(state.active).toBe(true);
+    expect(state.runId).not.toBe(firstRunId); // a fresh run_id was minted
+    runner.stop('error_storm');
+    await hr.close();
+  });
+
+  test('rollover records the previous run in history and starts a new one', async () => {
+    const hr = await startMockHotrod();
+    const tracker = createTracker({ maxInFlight: 100 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url, rolloverMs: 150 });
+    const r1 = await runner.run(getScenario('error_storm'), { rps: 20, duration: 'forever' });
+    await new Promise((r) => setTimeout(r, 400));
+    runner.stop('error_storm');
+    await new Promise((r) => setTimeout(r, 80));
+    const hist = tracker.historyFor('error_storm');
+    // expect at least 2 history entries: original run + rollover(s)
+    expect(hist.length).toBeGreaterThanOrEqual(2);
+    expect(hist.find((h) => h.runId === r1.runId)).toBeTruthy();
+    await hr.close();
+  });
+});
