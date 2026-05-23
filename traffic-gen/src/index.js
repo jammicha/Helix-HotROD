@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { scenarios, SCENARIO_IDS, getScenario } from './scenarios.js';
 import { createTracker } from './tracker.js';
 import { createRunner } from './runner.js';
+import { createSseBroadcaster } from './sse.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8080);
@@ -17,12 +18,15 @@ const JAEGER_UI = process.env.JAEGER_UI || 'http://localhost:16686';
 
 const tracker = createTracker({ maxInFlight: MAX_IN_FLIGHT });
 const runner = createRunner({ tracker, hotrodUrl: HOTROD_URL });
+const sse = createSseBroadcaster({ tracker, scenarios, jaegerUrlFor });
 
 const app = express();
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
+
+app.get('/api/status', (req, res) => sse.addClient(req, res));
 
 app.get('/api/scenarios', (_req, res) => {
   res.json(SCENARIO_IDS.map((id) => {
@@ -35,28 +39,35 @@ app.post('/api/scenarios/:id/run', async (req, res) => {
   let scenario;
   try { scenario = getScenario(req.params.id); }
   catch (e) { return res.status(404).json({ error: e.message }); }
-
   try {
     const result = await runner.run(scenario, req.body || {});
     if (result.runId) result.jaeger_url = jaegerUrlFor(scenario.id);
+    sse.schedule();
     res.json(result);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.post('/api/scenarios/:id/stop', (req, res) => {
-  res.json(runner.stop(req.params.id));
+  const r = runner.stop(req.params.id);
+  sse.schedule();
+  res.json(r);
 });
 
 app.post('/api/stop-all', (_req, res) => {
-  res.json(runner.stopAll());
+  const r = runner.stopAll();
+  sse.schedule();
+  res.json(r);
 });
 
 function jaegerUrlFor(scenarioId) {
   const lookback = '1h';
   return `${JAEGER_UI}/search?service=traffic-generator&tags=${encodeURIComponent(JSON.stringify({ 'scenario.id': scenarioId }))}&lookback=${lookback}`;
 }
+
+// 1Hz heartbeat so live counters tick during sustained runs
+setInterval(() => {
+  if (runner.activeIds().length > 0) sse.schedule();
+}, 1000);
 
 app.listen(PORT, () => console.log(`traffic-gen listening on :${PORT}`));
 
