@@ -270,7 +270,7 @@ function renderDrawerKnobs(s) {
       saveKnob(s.id, k, parsed);
       if (isDuration) input.value = formatDuration(parsed); // normalize display
       flashSavedIndicator(input);
-      // Re-render the modified dot
+      // Re-render the modified dot in the drawer
       const marker = label.querySelector('.knob-modified');
       const nowOverride = String(parsed) !== String(defaults[k]);
       if (nowOverride && !marker) {
@@ -278,6 +278,9 @@ function renderDrawerKnobs(s) {
       } else if (!nowOverride && marker) {
         marker.remove();
       }
+      // Refresh the main table so the Knobs column reflects the new value
+      // (otherwise it stays stale until the next SSE frame arrives).
+      renderTable();
     };
     input.addEventListener('change', save);
     input.addEventListener('blur', save);
@@ -292,6 +295,7 @@ function renderDrawerKnobs(s) {
     reset.addEventListener('click', () => {
       resetKnobs(s.id);
       renderDrawerKnobs(s);
+      renderTable();
     });
     form.appendChild(reset);
   }
