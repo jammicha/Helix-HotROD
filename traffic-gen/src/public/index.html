@@ -1,3 +1,52 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Hotrod Traffic Generator</title></head>
-<body><p>Bootstrap placeholder — UI coming.</p></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hotrod Traffic Generator</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="title">Hotrod Traffic Generator</div>
+    <div class="meta">
+      <span id="in-flight" class="in-flight">0 / 100 in flight</span>
+      <a id="jaeger-link" href="http://localhost:16686" target="_blank" rel="noopener">Jaeger →</a>
+      <button id="stop-all" type="button" class="danger">Stop all</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main>
+    <table id="scenarios">
+      <thead>
+        <tr>
+          <th>Scenario</th>
+          <th>Active</th>
+          <th>Mode</th>
+          <th>Activity</th>
+          <th>Last run</th>
+        </tr>
+      </thead>
+      <tbody id="scenario-rows"></tbody>
+    </table>
+  </main>
+
+  <aside id="drawer" class="drawer" hidden>
+    <div class="drawer-header">
+      <h3 id="drawer-title"></h3>
+      <button id="drawer-close" type="button">×</button>
+    </div>
+    <div class="drawer-body">
+      <h4>Knobs</h4>
+      <form id="drawer-knobs"></form>
+      <h4>Recent runs</h4>
+      <ul id="drawer-history"></ul>
+    </div>
+  </aside>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
