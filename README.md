@@ -135,6 +135,7 @@ cd traffic-gen && npm test
 ### Customer demo
 
 - Walkthrough: [`docs/demo/customer-demo-script.md`](docs/demo/customer-demo-script.md) — ~20-min script for showing OTel data landing in Helix AIOps, with pre-flight checks, four scripted scenes, Q&A, and a recovery playbook
+- Slide outline: [`docs/demo/slide-outline.md`](docs/demo/slide-outline.md) — 10-slide deck structure with speaker notes, plus 3 optional backup slides
 
 ### Design docs
 
