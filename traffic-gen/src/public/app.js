@@ -127,7 +127,7 @@ function renderKnobsSummary(s) {
   if (s.mode === 'burst') {
     str = `${knobs.count} × c${knobs.concurrency}`;
   } else if (s.mode === 'sustained') {
-    const dur = knobs.duration === 'forever' ? '∞' : `${knobs.duration}s`;
+    const dur = knobs.duration === 'forever' ? '∞' : formatDuration(knobs.duration);
     str = `${knobs.rps} rps · ${dur}`;
   } else if (s.mode === 'ramp') {
     str = `${knobs.baseRps}→${knobs.maxRps} rps / ${knobs.rampDuration}s`;
@@ -235,18 +235,40 @@ function renderDrawerKnobs(s) {
   for (const [k, v] of Object.entries(fields)) {
     const label = document.createElement('label');
     const isOverride = String(v) !== String(defaults[k]);
+    const isDuration = k === 'duration';
+    const displayValue = isDuration ? formatDuration(v) : String(v);
+    const placeholder = isDuration ? 'forever, 30s, 5m, 1h' : '';
     label.innerHTML = `
       <span>${escape(k)}${isOverride ? ' <span class="knob-modified" title="customized">●</span>' : ''}</span>
-      <input name="${escape(k)}" value="${escape(String(v))}" autocomplete="off">
+      <input name="${escape(k)}" value="${escape(displayValue)}" placeholder="${escape(placeholder)}" autocomplete="off">
     `;
     form.appendChild(label);
     const input = label.querySelector('input');
-    // Auto-save on change AND on blur (covers both "press enter" and "click away")
+    if (isDuration) {
+      // Small hint row underneath
+      const hint = document.createElement('span');
+      hint.className = 'knob-hint';
+      hint.textContent = '"forever" or a value like 30s / 5m / 1h';
+      label.appendChild(hint);
+    }
+    // Auto-save on change AND on blur
     const save = () => {
       const raw = input.value;
-      const num = Number(raw);
-      const parsed = (raw === '' || isNaN(num)) ? raw : num;
+      let parsed;
+      if (isDuration) {
+        parsed = parseDuration(raw);
+        if (parsed === null) {
+          // Invalid — flash red, restore prior value
+          flashInvalidIndicator(input);
+          input.value = formatDuration(getSavedKnobs(s)[k]);
+          return;
+        }
+      } else {
+        const num = Number(raw);
+        parsed = (raw === '' || isNaN(num)) ? raw : num;
+      }
       saveKnob(s.id, k, parsed);
+      if (isDuration) input.value = formatDuration(parsed); // normalize display
       flashSavedIndicator(input);
       // Re-render the modified dot
       const marker = label.querySelector('.knob-modified');
@@ -310,6 +332,39 @@ function resetKnobs(scenarioId) {
 function flashSavedIndicator(input) {
   input.classList.add('knob-saved-flash');
   setTimeout(() => input.classList.remove('knob-saved-flash'), 600);
+}
+
+function flashInvalidIndicator(input) {
+  input.classList.add('knob-invalid-flash');
+  setTimeout(() => input.classList.remove('knob-invalid-flash'), 800);
+}
+
+// Accepts: "forever" / "" / "0" / "infinity" / "∞"  → 'forever'
+//          "30s", "30 seconds", "30"                → 30
+//          "5m", "5 min"                            → 300
+//          "1h", "1 hour"                           → 3600
+// Returns null on invalid input.
+function parseDuration(s) {
+  if (s == null) return 'forever';
+  const t = String(s).trim().toLowerCase();
+  if (t === '' || t === '0' || t === 'forever' || t === 'infinity' || t === '∞' || t === 'inf') return 'forever';
+  const m = t.match(/^(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)?$/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!isFinite(n) || n <= 0) return 'forever';
+  const u = m[2] || 's';
+  if (u.startsWith('h')) return n * 3600;
+  if (u.startsWith('m')) return n * 60;
+  return n;
+}
+
+function formatDuration(d) {
+  if (d === 'forever' || d == null) return 'forever';
+  const n = Number(d);
+  if (!isFinite(n) || n <= 0) return 'forever';
+  if (n >= 3600 && n % 3600 === 0) return `${n / 3600}h`;
+  if (n >= 60   && n % 60   === 0) return `${n / 60}m`;
+  return `${n}s`;
 }
 
 function renderDrawerHistory(s) {
