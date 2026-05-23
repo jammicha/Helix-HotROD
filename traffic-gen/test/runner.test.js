@@ -143,3 +143,32 @@ describe('runner — ramp mode', () => {
     expect(tracker.isActive('cascading_failure')).toBe(false);
   });
 });
+
+describe('runner — hotrod unreachable', () => {
+  test('sustained self-stops after 3 consecutive failures', async () => {
+    const hr = await startMockHotrod();
+    hr.setForceFail(true);
+    const tracker = createTracker({ maxInFlight: 100 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url, unreachableThreshold: 3 });
+    runner.run(getScenario('error_storm'), { rps: 30, duration: 'forever' });
+    // give it time to accumulate failures
+    await new Promise((r) => setTimeout(r, 500));
+    expect(tracker.isActive('error_storm')).toBe(false);
+    await hr.close();
+  });
+
+  test('counter resets on a success', async () => {
+    const hr = await startMockHotrod();
+    const tracker = createTracker({ maxInFlight: 100 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url, unreachableThreshold: 3 });
+    // 2 failures, then turn off forceFail, then a success → counter resets
+    hr.setForceFail(true);
+    runner.run(getScenario('error_storm'), { rps: 30, duration: 'forever' });
+    await new Promise((r) => setTimeout(r, 100));
+    hr.setForceFail(false);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(tracker.isActive('error_storm')).toBe(true);
+    runner.stop('error_storm');
+    await hr.close();
+  });
+});

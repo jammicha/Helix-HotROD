@@ -7,20 +7,40 @@ import {
   endScenarioRoot,
 } from './otel.js';
 
-export function createRunner({ tracker, hotrodUrl }) {
+export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3 }) {
   if (!tracker) throw new Error('tracker is required');
   if (!hotrodUrl) throw new Error('hotrodUrl is required');
 
   const activeAborts = new Map(); // scenarioId -> AbortController
+  const consecutiveFailures = new Map(); // scenarioId -> count
 
   async function fireOne({ rootSpan, iteration, customerId, scenarioId }) {
     tracker.incrementSent(scenarioId);
     return withIteration(rootSpan, { iteration, targetCustomerId: customerId }, async () => {
-      const res = await fetch(`${hotrodUrl}/dispatch?customer=${customerId}`);
-      if (!res.ok) tracker.incrementErrors(scenarioId);
-      // drain body to free the socket
-      try { await res.text(); } catch { /* ignore */ }
-      return { status: res.status };
+      let success = false;
+      try {
+        const res = await fetch(`${hotrodUrl}/dispatch?customer=${customerId}`);
+        try { await res.text(); } catch { /* ignore */ }
+        // hotrod returns 500 for invalid customer — that's still a "reachable" response
+        success = true;
+        if (!res.ok) tracker.incrementErrors(scenarioId);
+        return { status: res.status };
+      } catch (err) {
+        // network failure — connection refused, reset, timeout
+        tracker.incrementErrors(scenarioId);
+        throw err;
+      } finally {
+        if (success) {
+          consecutiveFailures.set(scenarioId, 0);
+        } else {
+          const next = (consecutiveFailures.get(scenarioId) || 0) + 1;
+          consecutiveFailures.set(scenarioId, next);
+          if (next >= unreachableThreshold) {
+            const ctrl = activeAborts.get(scenarioId);
+            if (ctrl) ctrl.abort();
+          }
+        }
+      }
     });
   }
 
