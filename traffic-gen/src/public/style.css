@@ -108,6 +108,11 @@ tbody tr.active { background: #f1edff; }
 }
 .cell-activity { color: #3a3f4a; }
 .cell-activity .dim { color: #aab0bd; }
+.cell-activity .activity-elapsed {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px; color: #6a7081; padding: 1px 6px; background: #eef0f4;
+  border-radius: 4px; border: 1px solid #d8dce3;
+}
 .cell-last { color: #6a7081; font-size: 12px; }
 
 /* Banner — warning by default; error variant for hotrod_unreachable */

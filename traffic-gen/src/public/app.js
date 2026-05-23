@@ -116,7 +116,26 @@ function renderRow(s) {
 
 function renderActivity(st) {
   if (!st.active) return '<span class="dim">—</span>';
-  return `<span>${st.sent || 0} sent · ${st.errors || 0} errors</span>`;
+  const elapsed = formatElapsed(st.started_at);
+  const parts = [];
+  if (elapsed) parts.push(`<span class="activity-elapsed">${elapsed}</span>`);
+  parts.push(`${st.sent || 0} sent`);
+  parts.push(`${st.errors || 0} errors`);
+  return `<span>${parts.join(' · ')}</span>`;
+}
+
+function formatElapsed(startedAtIso) {
+  if (!startedAtIso) return '';
+  const ms = Date.now() - new Date(startedAtIso).getTime();
+  if (!isFinite(ms) || ms < 0) return '';
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const remS = s % 60;
+  if (m < 60) return remS ? `${m}m ${remS}s` : `${m}m`;
+  const h = Math.floor(m / 60);
+  const remM = m % 60;
+  return remM ? `${h}h ${remM}m` : `${h}h`;
 }
 
 function renderKnobsSummary(s) {
