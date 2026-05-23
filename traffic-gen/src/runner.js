@@ -6,6 +6,7 @@ import {
   withIteration,
   endScenarioRoot,
 } from './otel.js';
+import { syntheticAttributes } from './synthetic.js';
 
 export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rolloverMs = 5 * 60 * 1000 }) {
   if (!tracker) throw new Error('tracker is required');
@@ -28,6 +29,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
       .join(',');
     return withIteration(rootSpan, { iteration, targetCustomerId: customerId, baggageEntries }, async (iterSpan) => {
       iterSpan.addEvent('request.enqueued');
+      iterSpan.setAttributes(syntheticAttributes());
       let success = false;
       try {
         iterSpan.addEvent('request.dispatched', { 'http.url': `/dispatch?customer=${customerId}` });

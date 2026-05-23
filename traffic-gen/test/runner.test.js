@@ -7,6 +7,21 @@ import { startMockHotrod } from './helpers/mock-hotrod.js';
 import { NodeTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-node';
 import { trace } from '@opentelemetry/api';
 
+// Shared OTel exporter/provider used by the span-inspection describe blocks below.
+let exporter, provider;
+
+beforeAll(() => {
+  exporter = new InMemorySpanExporter();
+  provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+  // Use setDelegate so we can install our provider even after other tests have
+  // already triggered the global ProxyTracerProvider to set its delegate.
+  trace.getTracerProvider().setDelegate(provider);
+});
+
+afterAll(async () => {
+  await provider.shutdown();
+});
+
 describe('runner — burst mode', () => {
   let hr, tracker, runner;
 
@@ -277,20 +292,6 @@ describe('runner — sustained root-span rollover', () => {
 });
 
 describe('runner — iteration span events', () => {
-  let exporter, provider;
-
-  beforeAll(() => {
-    exporter = new InMemorySpanExporter();
-    provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
-    // Use setDelegate so we can install our provider even after other tests have
-    // already triggered the global ProxyTracerProvider to set its delegate.
-    trace.getTracerProvider().setDelegate(provider);
-  });
-
-  afterAll(async () => {
-    await provider.shutdown();
-  });
-
   beforeEach(() => {
     exporter.reset();
   });
@@ -329,6 +330,29 @@ describe('runner — iteration span events', () => {
       expect(iterSpans.length).toBeGreaterThan(0);
       const respEvent = iterSpans[0].events.find((e) => e.name === 'response.received');
       expect(respEvent.attributes['http.status_code']).toBe(500);
+    } finally {
+      await hr.close();
+    }
+  });
+});
+
+describe('runner — synthetic attributes on iteration spans', () => {
+  beforeEach(() => {
+    exporter.reset();
+  });
+
+  test('iteration span carries user.tier, geo.region, session.id, device.type', async () => {
+    const hr = await startMockHotrod();
+    try {
+      const tracker = createTracker({ maxInFlight: 100 });
+      const runner = createRunner({ tracker, hotrodUrl: hr.url });
+      await runner.run(getScenario('happy_path'), { count: 1, concurrency: 1 });
+
+      const iterSpan = exporter.getFinishedSpans().find((s) => s.name === 'scenario.iteration');
+      expect(iterSpan.attributes['user.tier']).toMatch(/^(bronze|silver|gold)$/);
+      expect(iterSpan.attributes['geo.region']).toMatch(/^(us-east-1|us-west-2|eu-west-1|ap-southeast-1)$/);
+      expect(iterSpan.attributes['session.id']).toBeDefined();
+      expect(iterSpan.attributes['device.type']).toMatch(/^(mobile|desktop|tablet)$/);
     } finally {
       await hr.close();
     }
