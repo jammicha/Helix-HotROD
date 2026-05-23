@@ -14,12 +14,24 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
   const activeAborts = new Map(); // scenarioId -> AbortController
   const consecutiveFailures = new Map(); // scenarioId -> count
 
-  async function fireOne({ rootSpan, iteration, customerId, scenarioId }) {
+  async function fireOne({ rootSpan, iteration, customerId, scenarioId, runId, mode }) {
     tracker.incrementSent(scenarioId);
-    return withIteration(rootSpan, { iteration, targetCustomerId: customerId }, async () => {
+    const baggageEntries = {
+      'scenario.id': scenarioId,
+      'scenario.run_id': runId,
+      'scenario.mode': mode,
+    };
+    // Build W3C baggage header string explicitly so it is always injected,
+    // even when the OTel SDK is not initialised (e.g. in unit tests).
+    const baggageHeader = Object.entries(baggageEntries)
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+      .join(',');
+    return withIteration(rootSpan, { iteration, targetCustomerId: customerId, baggageEntries }, async () => {
       let success = false;
       try {
-        const res = await fetch(`${hotrodUrl}/dispatch?customer=${customerId}`);
+        const res = await fetch(`${hotrodUrl}/dispatch?customer=${customerId}`, {
+          headers: { baggage: baggageHeader },
+        });
         try { await res.text(); } catch { /* ignore */ }
         // hotrod returns 500 for invalid customer — that's still a "reachable" response
         success = true;
@@ -70,7 +82,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
       const { customerId } = scenario.nextCall(i, { runSeed: runId });
       tasks.push(limit(() => {
         tracker.reserve(1);
-        return fireOne({ rootSpan, iteration: i, customerId, scenarioId: scenario.id })
+        return fireOne({ rootSpan, iteration: i, customerId, scenarioId: scenario.id, runId, mode: 'burst' })
           .catch(() => { /* fireOne already incremented errors; this just suppresses the rejection */ })
           .finally(() => tracker.release(1));
       }));
@@ -149,7 +161,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
       }
       tracker.reserve(1);
       const { customerId } = scenario.nextCall(iteration++, { runSeed: currentRunId });
-      fireOne({ rootSpan: currentRoot, iteration, customerId, scenarioId: scenario.id })
+      fireOne({ rootSpan: currentRoot, iteration, customerId, scenarioId: scenario.id, runId: currentRunId, mode: modeLabel })
         .catch(() => { /* fireOne already incremented errors; this just suppresses the rejection */ })
         .finally(() => tracker.release(1));
       scheduleNext();

@@ -215,6 +215,33 @@ describe('runner — hotrod unreachable', () => {
   });
 });
 
+describe('runner — baggage propagation', () => {
+  test('outbound fetch carries baggage with scenario.id, scenario.run_id, scenario.mode', async () => {
+    const hr = await startMockHotrod();
+    const tracker = createTracker({ maxInFlight: 100 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url });
+    const result = await runner.run(getScenario('happy_path'), { count: 1, concurrency: 1 });
+    expect(hr.requests).toHaveLength(1);
+    const baggageHeader = hr.requests[0].headers.baggage;
+    expect(baggageHeader).toBeDefined();
+    expect(baggageHeader).toContain('scenario.id=happy_path');
+    expect(baggageHeader).toContain(`scenario.run_id=${result.runId}`);
+    expect(baggageHeader).toContain('scenario.mode=burst');
+    await hr.close();
+  });
+
+  test('sustained scenarios propagate mode=sustained in baggage', async () => {
+    const hr = await startMockHotrod();
+    const tracker = createTracker({ maxInFlight: 100 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url });
+    runner.run(getScenario('error_storm'), { rps: 20, duration: 0.3 });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(hr.requests.length).toBeGreaterThan(0);
+    expect(hr.requests[0].headers.baggage).toContain('scenario.mode=sustained');
+    await hr.close();
+  });
+});
+
 describe('runner — sustained root-span rollover', () => {
   test('rolls over the root span after the configured wall-clock interval', async () => {
     const hr = await startMockHotrod();

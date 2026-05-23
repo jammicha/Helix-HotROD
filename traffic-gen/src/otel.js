@@ -4,7 +4,7 @@ import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
 import { Resource } from '@opentelemetry/resources';
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
-import { trace, context, SpanKind, SpanStatusCode } from '@opentelemetry/api';
+import { trace, context, SpanKind, SpanStatusCode, propagation } from '@opentelemetry/api';
 import { ulid } from 'ulid';
 
 const SERVICE_NAME = process.env.OTEL_SERVICE_NAME || 'traffic-generator';
@@ -55,7 +55,7 @@ export function startScenarioRoot(scenarioId, { mode, runId, params }) {
  * Run `fn` inside an `scenario.iteration` child of `rootSpan`.
  * Sets traceparent context for outbound HTTP propagation.
  */
-export async function withIteration(rootSpan, { iteration, targetCustomerId }, fn) {
+export async function withIteration(rootSpan, { iteration, targetCustomerId, baggageEntries }, fn) {
   const ctx = trace.setSpan(context.active(), rootSpan);
   const child = tracer.startSpan('scenario.iteration', {
     kind: SpanKind.INTERNAL,
@@ -64,7 +64,15 @@ export async function withIteration(rootSpan, { iteration, targetCustomerId }, f
       'scenario.target_customer_id': targetCustomerId,
     },
   }, ctx);
-  const childCtx = trace.setSpan(ctx, child);
+  let childCtx = trace.setSpan(ctx, child);
+  if (baggageEntries && Object.keys(baggageEntries).length > 0) {
+    const bagInput = {};
+    for (const [k, v] of Object.entries(baggageEntries)) {
+      bagInput[k] = { value: String(v) };
+    }
+    const baggage = propagation.createBaggage(bagInput);
+    childCtx = propagation.setBaggage(childCtx, baggage);
+  }
   try {
     const result = await context.with(childCtx, fn, undefined, child);
     return result;
