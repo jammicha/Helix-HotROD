@@ -115,3 +115,31 @@ describe('runner — sustained mode', () => {
     expect(() => runner.stop('happy_path')).not.toThrow();
   });
 });
+
+describe('runner — ramp mode', () => {
+  let hr, tracker, runner;
+  beforeEach(async () => {
+    hr = await startMockHotrod();
+    tracker = createTracker({ maxInFlight: 200 });
+    runner = createRunner({ tracker, hotrodUrl: hr.url });
+  });
+  afterEach(async () => { await hr.close(); });
+
+  test('fires more requests in the second half of the ramp than the first', async () => {
+    runner.run(getScenario('cascading_failure'), { baseRps: 5, maxRps: 50, rampDuration: 0.6 });
+    await new Promise((r) => setTimeout(r, 350));
+    const halfway = hr.requests.length;
+    await new Promise((r) => setTimeout(r, 350));
+    const end = hr.requests.length;
+    expect(end - halfway).toBeGreaterThan(halfway);
+    runner.stop('cascading_failure');
+  });
+
+  test('stop() cancels a ramp', async () => {
+    runner.run(getScenario('cascading_failure'), { baseRps: 10, maxRps: 100, rampDuration: 5 });
+    await new Promise((r) => setTimeout(r, 60));
+    runner.stop('cascading_failure');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(tracker.isActive('cascading_failure')).toBe(false);
+  });
+});

@@ -70,6 +70,18 @@ export function createRunner({ tracker, hotrodUrl }) {
     return startSustainedLike(scenario, { rps, duration, modeLabel: 'sustained', getRpsAt: () => rps });
   }
 
+  function runRamp(scenario, params) {
+    const baseRps = Number(params.baseRps ?? scenario.defaults.ramp?.baseRps ?? 1);
+    const maxRps = Number(params.maxRps ?? scenario.defaults.ramp?.maxRps ?? 50);
+    const rampDuration = Number(params.rampDuration ?? scenario.defaults.ramp?.rampDuration ?? 60); // seconds
+    const rampMs = rampDuration * 1000;
+    const getRpsAt = (elapsedMs) => {
+      const t = Math.min(1, elapsedMs / rampMs);
+      return baseRps + t * (maxRps - baseRps);
+    };
+    return startSustainedLike(scenario, { rps: maxRps, duration: 'forever', modeLabel: 'ramp', getRpsAt });
+  }
+
   function startSustainedLike(scenario, { rps, duration, modeLabel, getRpsAt }) {
     if (activeAborts.has(scenario.id)) {
       return { status: 'already_running', runId: tracker.scenarioState(scenario.id)?.runId };
@@ -133,7 +145,8 @@ export function createRunner({ tracker, hotrodUrl }) {
     async run(scenario, params = {}) {
       if (scenario.mode === 'burst') return runBurst(scenario, params);
       if (scenario.mode === 'sustained') return runSustained(scenario, params);
-      throw new Error(`mode not implemented yet: ${scenario.mode}`);
+      if (scenario.mode === 'ramp') return runRamp(scenario, params);
+      throw new Error(`unknown mode: ${scenario.mode}`);
     },
     stop(scenarioId) {
       const ctrl = activeAborts.get(scenarioId);
