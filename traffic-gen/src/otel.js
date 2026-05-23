@@ -5,6 +5,9 @@ import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentation
 import { Resource } from '@opentelemetry/resources';
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
 import { trace, context, SpanKind, SpanStatusCode, propagation } from '@opentelemetry/api';
+import { LoggerProvider, BatchLogRecordProcessor } from '@opentelemetry/sdk-logs';
+import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
+import { logs } from '@opentelemetry/api-logs';
 import { ulid } from 'ulid';
 
 const SERVICE_NAME = process.env.OTEL_SERVICE_NAME || 'traffic-generator';
@@ -26,6 +29,19 @@ export function startOtel() {
     })],
   });
   sdk.start();
+
+  // Init logs pipeline (separate from trace SDK)
+  const resource = new Resource({
+    [ATTR_SERVICE_NAME]: SERVICE_NAME,
+    [ATTR_SERVICE_VERSION]: SERVICE_VERSION,
+    'deployment.environment': 'local',
+  });
+  const loggerProvider = new LoggerProvider({ resource });
+  loggerProvider.addLogRecordProcessor(new BatchLogRecordProcessor(new OTLPLogExporter({
+    url: `${process.env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://otel-collector:4318'}/v1/logs`,
+  })));
+  logs.setGlobalLoggerProvider(loggerProvider);
+
   return sdk;
 }
 

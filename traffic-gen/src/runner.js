@@ -7,6 +7,7 @@ import {
   endScenarioRoot,
 } from './otel.js';
 import { syntheticAttributes } from './synthetic.js';
+import { log } from './log.js';
 
 export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rolloverMs = 5 * 60 * 1000 }) {
   if (!tracker) throw new Error('tracker is required');
@@ -33,6 +34,9 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
       let success = false;
       try {
         iterSpan.addEvent('request.dispatched', { 'http.url': `/dispatch?customer=${customerId}` });
+        log.info(`request dispatched (customer=${customerId})`, {
+          'scenario.target_customer_id': customerId,
+        });
         const res = await fetch(`${hotrodUrl}/dispatch?customer=${customerId}`, {
           headers: { baggage: baggageHeader },
         });
@@ -40,6 +44,8 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
         // hotrod returns 500 for invalid customer — that's still a "reachable" response
         success = true;
         iterSpan.addEvent('response.received', { 'http.status_code': res.status });
+        const sev = res.ok ? 'info' : 'warn';
+        log[sev](`response ${res.status}`, { 'http.status_code': res.status });
         tracker.clearError(scenarioId);
         if (!res.ok) tracker.incrementErrors(scenarioId);
         return { status: res.status };
@@ -55,6 +61,10 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
           consecutiveFailures.set(scenarioId, next);
           if (next >= unreachableThreshold) {
             tracker.setError(scenarioId, 'hotrod_unreachable');
+            log.warn(`hotrod_unreachable: stopping ${scenarioId}`, {
+              'scenario.id': scenarioId,
+              'consecutive_failures': next,
+            });
             const ctrl = activeAborts.get(scenarioId);
             if (ctrl) ctrl.abort();
           }
@@ -74,6 +84,11 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
     const runId = mintRunId();
     const startedAt = new Date().toISOString();
     tracker.markStart(scenario.id, { runId, mode: 'burst' });
+    log.info(`scenario.${scenario.id} started`, {
+      'scenario.id': scenario.id,
+      'scenario.run_id': runId,
+      'scenario.mode': 'burst',
+    });
 
     const rootSpan = startScenarioRoot(scenario.id, {
       mode: 'burst',
@@ -95,6 +110,11 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
     await Promise.all(tasks);
 
     endScenarioRoot(rootSpan, 'completed');
+    log.info(`scenario.${scenario.id} completed`, {
+      'scenario.id': scenario.id,
+      'scenario.run_id': runId,
+      'sent': count,
+    });
     tracker.markStop(scenario.id);
 
     const endedAt = new Date().toISOString();
@@ -130,6 +150,11 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
     const ctrl = new AbortController();
     activeAborts.set(scenario.id, ctrl);
     tracker.markStart(scenario.id, { runId: initialRunId, mode: modeLabel });
+    log.info(`scenario.${scenario.id} started`, {
+      'scenario.id': scenario.id,
+      'scenario.run_id': initialRunId,
+      'scenario.mode': modeLabel,
+    });
 
     let currentRoot = startScenarioRoot(scenario.id, { mode: modeLabel, runId: initialRunId, params: { rps, duration } });
     let currentRunId = initialRunId;
@@ -189,6 +214,10 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
     ctrl.signal.addEventListener('abort', () => {
       activeAborts.delete(scenario.id);
       tracker.markStop(scenario.id);
+      log.info(`scenario.${scenario.id} stopped`, {
+        'scenario.id': scenario.id,
+        'scenario.run_id': currentRunId,
+      });
       endScenarioRoot(currentRoot, 'stopped');
       const endedAt = new Date().toISOString();
       tracker.recordRun({ runId: currentRunId, scenarioId: scenario.id, startedAt: currentStartedAt, endedAt });
