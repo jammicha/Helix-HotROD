@@ -255,7 +255,7 @@ For prospects evaluating "we'll just self-host Jaeger + Prometheus + Grafana."
 Print this and tape to your laptop.
 
 - [ ] Tabs open: traffic-gen UI, Jaeger, Helix AIOps, terminal tail
-- [ ] Pre-warmed with one happy_path 5 min ago
+- [ ] Pre-warmed by toggling happy_path on for ~30s, then off (5 min ago)
 - [ ] AIOps tenant logged in, saved view ready
 - [ ] Slides on the right monitor, demo on the laptop screen
 - [ ] Mute notifications, Do Not Disturb on

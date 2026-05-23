@@ -33,8 +33,8 @@ describe('runner — burst mode', () => {
 
   afterEach(async () => { await hr.close(); });
 
-  test('happy_path fires the configured count of requests', async () => {
-    const result = await runner.run(getScenario('happy_path'), { count: 7, concurrency: 7 });
+  test('route_saturation fires the configured count of requests', async () => {
+    const result = await runner.run(getScenario('route_saturation'), { count: 7, concurrency: 7 });
     expect(result.status).toBe('completed');
     expect(hr.requests).toHaveLength(7);
     expect(hr.requests.every((r) => r.pathname === '/dispatch')).toBe(true);
@@ -47,7 +47,7 @@ describe('runner — burst mode', () => {
     const runner = createRunner({ tracker, hotrodUrl: hr.url });
     const observed = [];
     const peek = setInterval(() => observed.push(tracker.inFlight()), 5);
-    await runner.run(getScenario('happy_path'), { count: 10, concurrency: 3 });
+    await runner.run(getScenario('route_saturation'), { count: 10, concurrency: 3 });
     clearInterval(peek);
     // at no point should more than 3 be in flight at once
     expect(Math.max(...observed)).toBeLessThanOrEqual(3);
@@ -58,22 +58,22 @@ describe('runner — burst mode', () => {
     const runner = createRunner({ tracker, hotrodUrl: hr.url });
     // pre-reserve 4 to leave only 1 slot
     tracker.reserve(4);
-    const result = await runner.run(getScenario('happy_path'), { count: 3, concurrency: 3 });
+    const result = await runner.run(getScenario('route_saturation'), { count: 3, concurrency: 3 });
     expect(result.status).toBe('cap_exceeded');
     expect(hr.requests).toHaveLength(0);
     tracker.release(4);
   });
 
   test('releases in-flight slots after completion', async () => {
-    await runner.run(getScenario('happy_path'), { count: 5, concurrency: 5 });
+    await runner.run(getScenario('route_saturation'), { count: 5, concurrency: 5 });
     expect(tracker.inFlight()).toBe(0);
   });
 
   test('records to history and updates scenario state', async () => {
-    const result = await runner.run(getScenario('happy_path'), { count: 3, concurrency: 3 });
+    const result = await runner.run(getScenario('route_saturation'), { count: 3, concurrency: 3 });
     const hist = tracker.history();
     expect(hist).toHaveLength(1);
-    expect(hist[0].scenarioId).toBe('happy_path');
+    expect(hist[0].scenarioId).toBe('route_saturation');
     expect(hist[0].runId).toBe(result.runId);
     expect(hist[0].endedAt).toBeTruthy();
   });
@@ -195,8 +195,8 @@ describe('runner — hotrod unreachable', () => {
     const tracker = createTracker({ maxInFlight: 100 });
     const runner = createRunner({ tracker, hotrodUrl: hr.url, unreachableThreshold: 1000 });
     // fire a small burst that will all fail
-    await runner.run(getScenario('happy_path'), { count: 3, concurrency: 3 });
-    const st = tracker.scenarioState('happy_path');
+    await runner.run(getScenario('route_saturation'), { count: 3, concurrency: 3 });
+    const st = tracker.scenarioState('route_saturation');
     // 3 sent, 3 errors (not 6 — double-count would yield 6)
     expect(st.sent).toBe(3);
     expect(st.errors).toBe(3);
@@ -237,11 +237,11 @@ describe('runner — baggage propagation', () => {
     const hr = await startMockHotrod();
     const tracker = createTracker({ maxInFlight: 100 });
     const runner = createRunner({ tracker, hotrodUrl: hr.url });
-    const result = await runner.run(getScenario('happy_path'), { count: 1, concurrency: 1 });
+    const result = await runner.run(getScenario('route_saturation'), { count: 1, concurrency: 1 });
     expect(hr.requests).toHaveLength(1);
     const baggageHeader = hr.requests[0].headers.baggage;
     expect(baggageHeader).toBeDefined();
-    expect(baggageHeader).toContain('scenario.id=happy_path');
+    expect(baggageHeader).toContain('scenario.id=route_saturation');
     expect(baggageHeader).toContain(`scenario.run_id=${result.runId}`);
     expect(baggageHeader).toContain('scenario.mode=burst');
     await hr.close();
@@ -301,7 +301,7 @@ describe('runner — iteration span events', () => {
     try {
       const tracker = createTracker({ maxInFlight: 100 });
       const runner = createRunner({ tracker, hotrodUrl: hr.url });
-      await runner.run(getScenario('happy_path'), { count: 1, concurrency: 1 });
+      await runner.run(getScenario('route_saturation'), { count: 1, concurrency: 1 });
 
       const spans = exporter.getFinishedSpans();
       const iterSpan = spans.find((s) => s.name === 'scenario.iteration');
@@ -346,7 +346,7 @@ describe('runner — synthetic attributes on iteration spans', () => {
     try {
       const tracker = createTracker({ maxInFlight: 100 });
       const runner = createRunner({ tracker, hotrodUrl: hr.url });
-      await runner.run(getScenario('happy_path'), { count: 1, concurrency: 1 });
+      await runner.run(getScenario('route_saturation'), { count: 1, concurrency: 1 });
 
       const iterSpan = exporter.getFinishedSpans().find((s) => s.name === 'scenario.iteration');
       expect(iterSpan.attributes['user.tier']).toMatch(/^(bronze|silver|gold)$/);

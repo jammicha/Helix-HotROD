@@ -99,8 +99,8 @@ describe('nextCall — customer-id strategy', () => {
 });
 
 describe('defaults', () => {
-  test('happy_path has burst defaults', () => {
-    expect(getScenario('happy_path').defaults.burst).toEqual({ count: 10, concurrency: 5 });
+  test('happy_path has sustained defaults', () => {
+    expect(getScenario('happy_path').defaults.sustained).toEqual({ rps: 2, duration: 'forever' });
   });
 
   test('black_friday burst defaults: high concurrency, single customer', () => {

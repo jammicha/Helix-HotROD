@@ -111,7 +111,7 @@ A separate service at <http://localhost:8086> that fires curated traffic pattern
 
 | Scenario | Mode | Demonstrates |
 |---|---|---|
-| `happy_path` | burst | Clean baseline trace |
+| `happy_path` | sustained | Steady healthy baseline traffic |
 | `error_storm` | sustained | Error spans, 500 propagation |
 | `flaky_downstream` | sustained | Built-in 1-in-5 Redis timeout |
 | `black_friday` | burst | MySQL mutex queueing on one customer |

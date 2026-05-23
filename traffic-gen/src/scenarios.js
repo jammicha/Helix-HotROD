@@ -19,9 +19,9 @@ export const scenarios = {
   happy_path: {
     id: 'happy_path',
     name: 'happy-path',
-    description: 'Clean trace baseline',
-    mode: 'burst',
-    defaults: { burst: { count: 10, concurrency: 5 } },
+    description: 'Steady healthy baseline traffic',
+    mode: 'sustained',
+    defaults: { sustained: { rps: 2, duration: 'forever' } },
     nextCall: () => ({ customerId: pickRandom(VALID_CUSTOMER_IDS) }),
   },
 
