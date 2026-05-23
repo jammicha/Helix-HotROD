@@ -13,6 +13,7 @@
     <div class="meta">
       <span id="in-flight" class="in-flight">0 / 100 in flight</span>
       <a id="jaeger-link" href="http://localhost:16686" target="_blank" rel="noopener">Jaeger →</a>
+      <label class="advanced-toggle"><input type="checkbox" id="advanced"> Advanced</label>
       <button id="stop-all" type="button" class="danger">Stop all</button>
     </div>
   </header>
@@ -26,8 +27,10 @@
           <th>Scenario</th>
           <th>Active</th>
           <th>Mode</th>
+          <th class="advanced-only">Run ID</th>
           <th>Activity</th>
           <th>Last run</th>
+          <th class="advanced-only">Last error</th>
         </tr>
       </thead>
       <tbody id="scenario-rows"></tbody>

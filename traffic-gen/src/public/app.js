@@ -30,6 +30,18 @@ function wireGlobalControls() {
     await fetch('/api/stop-all', { method: 'POST' });
   });
   $('#drawer-close').addEventListener('click', closeDrawer);
+
+  // Advanced toggle — adds body.advanced to reveal hidden columns
+  const advancedBox = $('#advanced');
+  // Restore from localStorage
+  if (localStorage.getItem('tg.advanced') === '1') {
+    advancedBox.checked = true;
+    document.body.classList.add('advanced');
+  }
+  advancedBox.addEventListener('change', (ev) => {
+    document.body.classList.toggle('advanced', ev.target.checked);
+    localStorage.setItem('tg.advanced', ev.target.checked ? '1' : '0');
+  });
 }
 
 function renderHeader() {
@@ -64,8 +76,10 @@ function renderRow(s) {
     </td>
     <td class="cell-active"></td>
     <td class="cell-mode">${escape(s.mode)}</td>
+    <td class="cell-runid advanced-only">${renderRunId(s.id, st)}</td>
     <td class="cell-activity">${renderActivity(st)}</td>
     <td class="cell-last">${renderLast(s.id)}</td>
+    <td class="cell-last-error advanced-only ${st.last_error ? 'has-error' : 'no-error'}">${escape(st.last_error || '—')}</td>
   `;
   // active cell
   const cellActive = tr.querySelector('.cell-active');
@@ -102,6 +116,13 @@ function renderRow(s) {
 function renderActivity(st) {
   if (!st.active) return '<span class="dim">—</span>';
   return `<span>${st.sent || 0} sent · ${st.errors || 0} errors</span>`;
+}
+
+function renderRunId(scenarioId, st) {
+  // Prefer current run_id; fall back to most recent from history
+  const runId = st.run_id || state.history.filter((h) => h.scenario_id === scenarioId).slice(-1)[0]?.run_id;
+  if (!runId) return '<span class="dim">—</span>';
+  return escape(runId.slice(-8));
 }
 
 function renderLast(scenarioId) {

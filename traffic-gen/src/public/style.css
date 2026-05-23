@@ -19,6 +19,23 @@ body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-ser
 #jaeger-link { color: #5b3fd9; text-decoration: none; font-weight: 500; }
 #jaeger-link:hover { text-decoration: underline; }
 
+/* Advanced toggle in header */
+.advanced-toggle {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  color: #3a3f4a; font-size: 12px; font-weight: 500; user-select: none;
+  padding: 4px 8px; border-radius: 4px; transition: background 80ms;
+}
+.advanced-toggle:hover { background: #eef0f4; }
+.advanced-toggle input { margin: 0; cursor: pointer; accent-color: #5b3fd9; }
+
+/* Advanced-only columns: hidden by default, shown when body.advanced */
+.advanced-only { display: none; }
+body.advanced .advanced-only { display: table-cell; }
+body.advanced .cell-runid { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #6a7081; }
+body.advanced .cell-last-error { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+body.advanced .cell-last-error.has-error { color: #b81f1f; font-weight: 500; }
+body.advanced .cell-last-error.no-error { color: #aab0bd; }
+
 /* Stop all — secondary danger button */
 button.danger {
   background: #fff; color: #b81f1f; border: 1px solid #f0a3a3;
