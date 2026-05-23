@@ -26,15 +26,18 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
     const baggageHeader = Object.entries(baggageEntries)
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
       .join(',');
-    return withIteration(rootSpan, { iteration, targetCustomerId: customerId, baggageEntries }, async () => {
+    return withIteration(rootSpan, { iteration, targetCustomerId: customerId, baggageEntries }, async (iterSpan) => {
+      iterSpan.addEvent('request.enqueued');
       let success = false;
       try {
+        iterSpan.addEvent('request.dispatched', { 'http.url': `/dispatch?customer=${customerId}` });
         const res = await fetch(`${hotrodUrl}/dispatch?customer=${customerId}`, {
           headers: { baggage: baggageHeader },
         });
         try { await res.text(); } catch { /* ignore */ }
         // hotrod returns 500 for invalid customer — that's still a "reachable" response
         success = true;
+        iterSpan.addEvent('response.received', { 'http.status_code': res.status });
         tracker.clearError(scenarioId);
         if (!res.ok) tracker.incrementErrors(scenarioId);
         return { status: res.status };

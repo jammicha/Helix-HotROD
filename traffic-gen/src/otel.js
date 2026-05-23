@@ -52,8 +52,10 @@ export function startScenarioRoot(scenarioId, { mode, runId, params }) {
 }
 
 /**
- * Run `fn` inside an `scenario.iteration` child of `rootSpan`.
+ * Run `fn(iterSpan)` inside an `scenario.iteration` child of `rootSpan`.
+ * `fn` receives the iteration span as its first argument so callers can addEvent.
  * Sets traceparent context for outbound HTTP propagation.
+ * Optionally sets baggage entries that propagate via W3C baggage header.
  */
 export async function withIteration(rootSpan, { iteration, targetCustomerId, baggageEntries }, fn) {
   const ctx = trace.setSpan(context.active(), rootSpan);

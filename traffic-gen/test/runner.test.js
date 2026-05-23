@@ -1,9 +1,11 @@
 // test/runner.test.js
-import { test, expect, describe, beforeEach, afterEach } from 'vitest';
+import { test, expect, describe, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import { createRunner } from '../src/runner.js';
 import { createTracker } from '../src/tracker.js';
 import { getScenario } from '../src/scenarios.js';
 import { startMockHotrod } from './helpers/mock-hotrod.js';
+import { NodeTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-node';
+import { trace } from '@opentelemetry/api';
 
 describe('runner — burst mode', () => {
   let hr, tracker, runner;
@@ -271,5 +273,64 @@ describe('runner — sustained root-span rollover', () => {
     expect(hist.length).toBeGreaterThanOrEqual(2);
     expect(hist.find((h) => h.runId === r1.runId)).toBeTruthy();
     await hr.close();
+  });
+});
+
+describe('runner — iteration span events', () => {
+  let exporter, provider;
+
+  beforeAll(() => {
+    exporter = new InMemorySpanExporter();
+    provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+    // Use setDelegate so we can install our provider even after other tests have
+    // already triggered the global ProxyTracerProvider to set its delegate.
+    trace.getTracerProvider().setDelegate(provider);
+  });
+
+  afterAll(async () => {
+    await provider.shutdown();
+  });
+
+  beforeEach(() => {
+    exporter.reset();
+  });
+
+  test('iteration span has request.enqueued, request.dispatched, and response.received events', async () => {
+    const hr = await startMockHotrod();
+    try {
+      const tracker = createTracker({ maxInFlight: 100 });
+      const runner = createRunner({ tracker, hotrodUrl: hr.url });
+      await runner.run(getScenario('happy_path'), { count: 1, concurrency: 1 });
+
+      const spans = exporter.getFinishedSpans();
+      const iterSpan = spans.find((s) => s.name === 'scenario.iteration');
+      expect(iterSpan).toBeDefined();
+      const eventNames = iterSpan.events.map((e) => e.name);
+      expect(eventNames).toContain('request.enqueued');
+      expect(eventNames).toContain('request.dispatched');
+      expect(eventNames).toContain('response.received');
+
+      const respEvent = iterSpan.events.find((e) => e.name === 'response.received');
+      expect(respEvent.attributes['http.status_code']).toBe(200);
+    } finally {
+      await hr.close();
+    }
+  });
+
+  test('response.received event has http.status_code=500 for error_storm', async () => {
+    const hr = await startMockHotrod();
+    try {
+      const tracker = createTracker({ maxInFlight: 100 });
+      const runner = createRunner({ tracker, hotrodUrl: hr.url });
+      runner.run(getScenario('error_storm'), { rps: 30, duration: 0.2 });
+      await new Promise((r) => setTimeout(r, 300));
+
+      const iterSpans = exporter.getFinishedSpans().filter((s) => s.name === 'scenario.iteration');
+      expect(iterSpans.length).toBeGreaterThan(0);
+      const respEvent = iterSpans[0].events.find((e) => e.name === 'response.received');
+      expect(respEvent.attributes['http.status_code']).toBe(500);
+    } finally {
+      await hr.close();
+    }
   });
 });
