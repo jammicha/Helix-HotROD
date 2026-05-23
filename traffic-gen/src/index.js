@@ -64,9 +64,16 @@ function jaegerUrlFor(scenarioId) {
   return `${JAEGER_UI}/search?service=traffic-generator&tags=${encodeURIComponent(JSON.stringify({ 'scenario.id': scenarioId }))}&lookback=${lookback}`;
 }
 
-// 1Hz heartbeat so live counters tick during sustained runs
+// 1Hz heartbeat. Fires when scenarios are running (so live counters tick) AND
+// also fires one extra frame whenever the active-count CHANGES — so a
+// sustained scenario whose duration timer just expired (no inbound request to
+// piggyback an SSE schedule on) still pushes a final frame to flip its UI
+// toggle off.
+let prevActiveCount = 0;
 setInterval(() => {
-  if (runner.activeIds().length > 0) sse.schedule();
+  const cur = runner.activeIds().length;
+  if (cur > 0 || cur !== prevActiveCount) sse.schedule();
+  prevActiveCount = cur;
 }, 1000);
 
 app.listen(PORT, () => console.log(`traffic-gen listening on :${PORT}`));
