@@ -147,7 +147,9 @@ function renderKnobsSummary(s) {
     str = `${knobs.count} × c${knobs.concurrency}`;
   } else if (s.mode === 'sustained') {
     const dur = knobs.duration === 'forever' ? '∞' : formatDuration(knobs.duration);
-    str = `${knobs.rps} rps · ${dur}`;
+    // The rps knob is now interpreted as the CEILING — actual rate fluctuates
+    // below it. The leading ≤ keeps that semantic visible in the table.
+    str = `≤${knobs.rps} rps · ${dur}`;
   } else if (s.mode === 'ramp') {
     str = `${knobs.baseRps}→${knobs.maxRps} rps / ${knobs.rampDuration}s`;
   } else {

@@ -4,7 +4,7 @@ import { mintRunId, withIteration } from './otel.js';
 import { syntheticAttributes } from './synthetic.js';
 import { log } from './log.js';
 
-export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3 }) {
+export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, fluctuate = true }) {
   if (!tracker) throw new Error('tracker is required');
   if (!hotrodUrl) throw new Error('hotrodUrl is required');
 
@@ -122,9 +122,23 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3 }) {
   }
 
   function runSustained(scenario, params) {
-    const rps = Number(params.rps ?? scenario.defaults.sustained?.rps ?? 1);
+    const maxRps = Number(params.rps ?? scenario.defaults.sustained?.rps ?? 1);
     const duration = params.duration ?? scenario.defaults.sustained?.duration ?? 'forever';
-    return startSustainedLike(scenario, { rps, duration, modeLabel: 'sustained', getRpsAt: () => rps });
+    // The knob is interpreted as MAX rps. With fluctuation on (default),
+    // actual rps follows a 30-second cosine wave that swings ~15% → 100% of
+    // max, plus ±5% noise. With fluctuation off (tests), rps is constant.
+    const periodMs = 30 * 1000;
+    const getRpsAt = fluctuate
+      ? (elapsedMs) => {
+          const phase = (elapsedMs % periodMs) / periodMs;
+          // Starts at 0 (trough), peaks at half-period, back to 0 at full period
+          const wave = 0.5 - 0.5 * Math.cos(2 * Math.PI * phase);
+          const noise = (Math.random() - 0.5) * 0.1;
+          const factor = Math.max(0.05, Math.min(1.0, 0.15 + 0.85 * wave + noise));
+          return maxRps * factor;
+        }
+      : () => maxRps;
+    return startSustainedLike(scenario, { rps: maxRps, duration, modeLabel: 'sustained', getRpsAt });
   }
 
   function runRamp(scenario, params) {
@@ -134,7 +148,10 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3 }) {
     const rampMs = rampDuration * 1000;
     const getRpsAt = (elapsedMs) => {
       const t = Math.min(1, elapsedMs / rampMs);
-      return baseRps + t * (maxRps - baseRps);
+      const target = baseRps + t * (maxRps - baseRps);
+      // Add ±10% jitter so the ramp doesn't look perfectly linear
+      const noise = fluctuate ? (Math.random() - 0.5) * 0.2 * target : 0;
+      return Math.max(0.1, target + noise);
     };
     return startSustainedLike(scenario, { rps: maxRps, duration: 'forever', modeLabel: 'ramp', getRpsAt });
   }

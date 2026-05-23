@@ -96,14 +96,30 @@ describe('runner — sustained mode', () => {
 
   afterEach(async () => { await hr.close(); });
 
-  test('fires at approximately the configured rps', async () => {
+  test('fires at approximately the configured rps (with fluctuate=false)', async () => {
+    // Use a fresh runner with fluctuation off so rps is the constant rate.
+    // (Production runners default fluctuate=true, where the rps knob is a
+    // ceiling — see the dedicated test below.)
+    const tracker = createTracker({ maxInFlight: 100 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url, fluctuate: false });
     const result = await runner.run(getScenario('error_storm'), { rps: 20, duration: 0.5 });
-    expect(result.status).toBe('started'); // sustained returns immediately
-    // wait for it to run
+    expect(result.status).toBe('started');
     await new Promise((r) => setTimeout(r, 600));
     // expect ~10 requests (20 rps × 0.5s), allow generous slack for timer jitter
     expect(hr.requests.length).toBeGreaterThanOrEqual(6);
     expect(hr.requests.length).toBeLessThanOrEqual(14);
+  });
+
+  test('sustained rps fluctuates below the knob ceiling when fluctuate=true (default)', async () => {
+    // With fluctuation on, the wave starts at ~15% of max and ramps over 30s.
+    // Over a short 1.5s window we should fire FEWER requests than the
+    // constant-rate baseline (10 over 0.5s -> would be 30 in 1.5s).
+    // Confirm the rate is meaningfully below the ceiling.
+    runner.run(getScenario('error_storm'), { rps: 20, duration: 1.5 });
+    await new Promise((r) => setTimeout(r, 1700));
+    // Constant-rate would be ~30 in 1.5s. Fluctuating should be well below.
+    expect(hr.requests.length).toBeGreaterThan(0);
+    expect(hr.requests.length).toBeLessThan(25);
   });
 
   test('stop() cancels a sustained scenario', async () => {
@@ -143,6 +159,10 @@ describe('runner — ramp mode', () => {
   afterEach(async () => { await hr.close(); });
 
   test('fires more requests in the second half of the ramp than the first', async () => {
+    // Use fluctuate=false so the linear ramp shape is preserved without
+    // noise (otherwise the half-vs-half comparison can flake).
+    const tracker = createTracker({ maxInFlight: 200 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url, fluctuate: false });
     runner.run(getScenario('cascading_failure'), { baseRps: 5, maxRps: 50, rampDuration: 0.6 });
     await new Promise((r) => setTimeout(r, 350));
     const halfway = hr.requests.length;
@@ -166,7 +186,7 @@ describe('runner — hotrod unreachable', () => {
     const hr = await startMockHotrod();
     hr.setForceFail(true);
     const tracker = createTracker({ maxInFlight: 100 });
-    const runner = createRunner({ tracker, hotrodUrl: hr.url, unreachableThreshold: 3 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url, unreachableThreshold: 3, fluctuate: false });
     runner.run(getScenario('error_storm'), { rps: 30, duration: 'forever' });
     // give it time to accumulate failures
     await new Promise((r) => setTimeout(r, 500));
@@ -207,7 +227,7 @@ describe('runner — hotrod unreachable', () => {
     const hr = await startMockHotrod();
     hr.setForceFail(true);
     const tracker = createTracker({ maxInFlight: 100 });
-    const runner = createRunner({ tracker, hotrodUrl: hr.url, unreachableThreshold: 3 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url, unreachableThreshold: 3, fluctuate: false });
     runner.run(getScenario('error_storm'), { rps: 30, duration: 'forever' });
     await new Promise((r) => setTimeout(r, 500));
     expect(tracker.isActive('error_storm')).toBe(false);
@@ -250,7 +270,7 @@ describe('runner — baggage propagation', () => {
   test('sustained scenarios propagate mode=sustained in baggage', async () => {
     const hr = await startMockHotrod();
     const tracker = createTracker({ maxInFlight: 100 });
-    const runner = createRunner({ tracker, hotrodUrl: hr.url });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url, fluctuate: false });
     runner.run(getScenario('error_storm'), { rps: 20, duration: 0.3 });
     await new Promise((r) => setTimeout(r, 400));
     expect(hr.requests.length).toBeGreaterThan(0);
@@ -335,7 +355,7 @@ describe('runner — iteration span events', () => {
     const hr = await startMockHotrod();
     try {
       const tracker = createTracker({ maxInFlight: 100 });
-      const runner = createRunner({ tracker, hotrodUrl: hr.url });
+      const runner = createRunner({ tracker, hotrodUrl: hr.url, fluctuate: false });
       runner.run(getScenario('error_storm'), { rps: 30, duration: 0.2 });
       await new Promise((r) => setTimeout(r, 300));
 
