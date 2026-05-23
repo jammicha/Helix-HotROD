@@ -141,13 +141,15 @@ function relativeTime(iso) {
 }
 
 async function fireBurst(id) {
-  const knobs = drawerKnobs(id);
+  const s = catalog.find((c) => c.id === id);
+  const knobs = getSavedKnobs(s);
   const result = await postJson(`/api/scenarios/${id}/run`, knobs);
   if (result.status === 'cap_exceeded') showToast(result.reason || 'in-flight cap reached');
 }
 
 async function startSustained(id) {
-  const knobs = drawerKnobs(id);
+  const s = catalog.find((c) => c.id === id);
+  const knobs = getSavedKnobs(s);
   await postJson(`/api/scenarios/${id}/run`, knobs);
 }
 
@@ -208,30 +210,86 @@ function closeDrawer() {
 function renderDrawerKnobs(s) {
   const form = $('#drawer-knobs');
   form.innerHTML = '';
-  const fields = knobFieldsFor(s);
+  const fields = getSavedKnobs(s);
+  const defaults = defaultKnobsFor(s);
   for (const [k, v] of Object.entries(fields)) {
     const label = document.createElement('label');
-    label.innerHTML = `<span>${k}</span><input name="${k}" value="${v}">`;
+    const isOverride = String(v) !== String(defaults[k]);
+    label.innerHTML = `
+      <span>${escape(k)}${isOverride ? ' <span class="knob-modified" title="customized">●</span>' : ''}</span>
+      <input name="${escape(k)}" value="${escape(String(v))}" autocomplete="off">
+    `;
     form.appendChild(label);
+    const input = label.querySelector('input');
+    // Auto-save on change AND on blur (covers both "press enter" and "click away")
+    const save = () => {
+      const raw = input.value;
+      const num = Number(raw);
+      const parsed = (raw === '' || isNaN(num)) ? raw : num;
+      saveKnob(s.id, k, parsed);
+      flashSavedIndicator(input);
+      // Re-render the modified dot
+      const marker = label.querySelector('.knob-modified');
+      const nowOverride = String(parsed) !== String(defaults[k]);
+      if (nowOverride && !marker) {
+        label.querySelector('span').insertAdjacentHTML('beforeend', ' <span class="knob-modified" title="customized">●</span>');
+      } else if (!nowOverride && marker) {
+        marker.remove();
+      }
+    };
+    input.addEventListener('change', save);
+    input.addEventListener('blur', save);
+  }
+  // Reset-to-defaults link (only if any override exists)
+  const hasOverrides = Object.keys(fields).some((k) => String(fields[k]) !== String(defaults[k]));
+  if (hasOverrides) {
+    const reset = document.createElement('button');
+    reset.type = 'button';
+    reset.className = 'knob-reset';
+    reset.textContent = 'Reset to defaults';
+    reset.addEventListener('click', () => {
+      resetKnobs(s.id);
+      renderDrawerKnobs(s);
+    });
+    form.appendChild(reset);
   }
 }
 
-function knobFieldsFor(s) {
+function defaultKnobsFor(s) {
   if (s.mode === 'burst') return { count: s.defaults.burst?.count ?? 10, concurrency: s.defaults.burst?.concurrency ?? 5 };
   if (s.mode === 'sustained') return { rps: s.defaults.sustained?.rps ?? 1, duration: s.defaults.sustained?.duration ?? 'forever' };
   if (s.mode === 'ramp') return { baseRps: s.defaults.ramp?.baseRps ?? 1, maxRps: s.defaults.ramp?.maxRps ?? 50, rampDuration: s.defaults.ramp?.rampDuration ?? 60 };
   return {};
 }
 
-function drawerKnobs(id) {
-  if (!openDrawerFor || openDrawerFor.id !== id) return {};
-  const form = $('#drawer-knobs');
-  const out = {};
-  for (const input of form.querySelectorAll('input')) {
-    const v = input.value;
-    out[input.name] = isNaN(Number(v)) ? v : Number(v);
+function getSavedKnobs(s) {
+  if (!s) return {};
+  const defaults = defaultKnobsFor(s);
+  try {
+    const saved = JSON.parse(localStorage.getItem(`tg.knobs.${s.id}`) || '{}');
+    return { ...defaults, ...saved };
+  } catch {
+    return defaults;
   }
-  return out;
+}
+
+function saveKnob(scenarioId, name, value) {
+  try {
+    const cur = JSON.parse(localStorage.getItem(`tg.knobs.${scenarioId}`) || '{}');
+    cur[name] = value;
+    localStorage.setItem(`tg.knobs.${scenarioId}`, JSON.stringify(cur));
+  } catch (e) {
+    console.warn('Could not save knob:', e);
+  }
+}
+
+function resetKnobs(scenarioId) {
+  try { localStorage.removeItem(`tg.knobs.${scenarioId}`); } catch {}
+}
+
+function flashSavedIndicator(input) {
+  input.classList.add('knob-saved-flash');
+  setTimeout(() => input.classList.remove('knob-saved-flash'), 600);
 }
 
 function renderDrawerHistory(s) {
