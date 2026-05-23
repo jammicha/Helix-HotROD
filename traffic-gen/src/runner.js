@@ -23,6 +23,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
         try { await res.text(); } catch { /* ignore */ }
         // hotrod returns 500 for invalid customer — that's still a "reachable" response
         success = true;
+        tracker.clearError(scenarioId);
         if (!res.ok) tracker.incrementErrors(scenarioId);
         return { status: res.status };
       } catch (err) {
@@ -36,6 +37,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
           const next = (consecutiveFailures.get(scenarioId) || 0) + 1;
           consecutiveFailures.set(scenarioId, next);
           if (next >= unreachableThreshold) {
+            tracker.setError(scenarioId, 'hotrod_unreachable');
             const ctrl = activeAborts.get(scenarioId);
             if (ctrl) ctrl.abort();
           }
@@ -69,7 +71,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
       tasks.push(limit(() => {
         tracker.reserve(1);
         return fireOne({ rootSpan, iteration: i, customerId, scenarioId: scenario.id })
-          .catch(() => { tracker.incrementErrors(scenario.id); })
+          .catch(() => { /* fireOne already incremented errors; this just suppresses the rejection */ })
           .finally(() => tracker.release(1));
       }));
     }
@@ -148,7 +150,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
       tracker.reserve(1);
       const { customerId } = scenario.nextCall(iteration++, { runSeed: currentRunId });
       fireOne({ rootSpan: currentRoot, iteration, customerId, scenarioId: scenario.id })
-        .catch(() => { tracker.incrementErrors(scenario.id); })
+        .catch(() => { /* fireOne already incremented errors; this just suppresses the rejection */ })
         .finally(() => tracker.release(1));
       scheduleNext();
     };

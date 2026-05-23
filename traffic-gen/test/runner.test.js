@@ -171,6 +171,48 @@ describe('runner — hotrod unreachable', () => {
     runner.stop('error_storm');
     await hr.close();
   });
+
+  test('does not double-count errors on network failure', async () => {
+    const hr = await startMockHotrod();
+    hr.setForceFail(true);
+    const tracker = createTracker({ maxInFlight: 100 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url, unreachableThreshold: 1000 });
+    // fire a small burst that will all fail
+    await runner.run(getScenario('happy_path'), { count: 3, concurrency: 3 });
+    const st = tracker.scenarioState('happy_path');
+    // 3 sent, 3 errors (not 6 — double-count would yield 6)
+    expect(st.sent).toBe(3);
+    expect(st.errors).toBe(3);
+    await hr.close();
+  });
+
+  test('sets lastError = hotrod_unreachable when threshold trips', async () => {
+    const hr = await startMockHotrod();
+    hr.setForceFail(true);
+    const tracker = createTracker({ maxInFlight: 100 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url, unreachableThreshold: 3 });
+    runner.run(getScenario('error_storm'), { rps: 30, duration: 'forever' });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(tracker.isActive('error_storm')).toBe(false);
+    expect(tracker.scenarioState('error_storm').lastError).toBe('hotrod_unreachable');
+    await hr.close();
+  });
+
+  test('lastError clears on a subsequent success', async () => {
+    const hr = await startMockHotrod();
+    hr.setForceFail(true);
+    const tracker = createTracker({ maxInFlight: 100 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url, unreachableThreshold: 100 });
+    runner.run(getScenario('error_storm'), { rps: 30, duration: 'forever' });
+    await new Promise((r) => setTimeout(r, 100));
+    // hotrod comes back
+    hr.setForceFail(false);
+    await new Promise((r) => setTimeout(r, 200));
+    // a success should have cleared lastError
+    expect(tracker.scenarioState('error_storm').lastError).toBeFalsy();
+    runner.stop('error_storm');
+    await hr.close();
+  });
 });
 
 describe('runner — sustained root-span rollover', () => {
