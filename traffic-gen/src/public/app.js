@@ -1,0 +1,213 @@
+// public/app.js
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+let state = { scenarios: {}, in_flight: 0, max_in_flight: 100, history: [] };
+let catalog = [];   // [{ id, name, description, mode, defaults }]
+let openDrawerFor = null;
+
+async function bootstrap() {
+  catalog = await fetch('/api/scenarios').then((r) => r.json());
+  renderTable();
+  subscribeSSE();
+  wireGlobalControls();
+}
+
+function subscribeSSE() {
+  const es = new EventSource('/api/status');
+  es.addEventListener('status', (e) => {
+    state = JSON.parse(e.data);
+    renderTable();
+    renderHeader();
+    if (openDrawerFor) renderDrawerHistory(openDrawerFor);
+  });
+  es.onerror = () => console.warn('SSE disconnected, browser will retry');
+}
+
+function wireGlobalControls() {
+  $('#stop-all').addEventListener('click', async () => {
+    await fetch('/api/stop-all', { method: 'POST' });
+  });
+  $('#drawer-close').addEventListener('click', closeDrawer);
+}
+
+function renderHeader() {
+  const el = $('#in-flight');
+  el.textContent = `${state.in_flight} / ${state.max_in_flight} in flight`;
+  el.classList.toggle('warn', state.in_flight >= state.max_in_flight * 0.8 && state.in_flight < state.max_in_flight);
+  el.classList.toggle('cap', state.in_flight >= state.max_in_flight);
+}
+
+function renderTable() {
+  // sort: active scenarios first (preserving catalog order within each group)
+  const sorted = [...catalog].sort((a, b) => {
+    const aActive = state.scenarios?.[a.id]?.active ? 0 : 1;
+    const bActive = state.scenarios?.[b.id]?.active ? 0 : 1;
+    return aActive - bActive;
+  });
+  const tbody = $('#scenario-rows');
+  tbody.innerHTML = '';
+  for (const s of sorted) tbody.appendChild(renderRow(s));
+  renderHeader();
+}
+
+function renderRow(s) {
+  const st = state.scenarios?.[s.id] || { active: false, mode: s.mode };
+  const tr = document.createElement('tr');
+  tr.dataset.id = s.id;
+  if (st.active) tr.classList.add('active');
+  tr.innerHTML = `
+    <td class="cell-name">
+      <div class="scenario-name"><a href="${jaegerUrl(s.id)}" target="_blank" rel="noopener" data-stop>${escape(s.name)}</a></div>
+      <div class="scenario-desc">${escape(s.description)}</div>
+    </td>
+    <td class="cell-active"></td>
+    <td class="cell-mode">${escape(s.mode)}</td>
+    <td class="cell-activity">${renderActivity(st)}</td>
+    <td class="cell-last">${renderLast(s.id)}</td>
+  `;
+  // active cell
+  const cellActive = tr.querySelector('.cell-active');
+  if (s.mode === 'burst') {
+    const btn = document.createElement('button');
+    btn.className = 'fire-btn';
+    btn.type = 'button';
+    btn.textContent = 'Fire';
+    btn.disabled = state.in_flight >= state.max_in_flight * 0.9;
+    btn.addEventListener('click', (ev) => { ev.stopPropagation(); fireBurst(s.id); });
+    cellActive.appendChild(btn);
+  } else {
+    const toggle = document.createElement('button');
+    toggle.className = 'toggle' + (st.active ? ' on' : '');
+    toggle.type = 'button';
+    toggle.setAttribute('aria-pressed', String(!!st.active));
+    toggle.addEventListener('click', (ev) => { ev.stopPropagation(); st.active ? stopScenario(s.id) : startSustained(s.id); });
+    cellActive.appendChild(toggle);
+    if (st.active) {
+      const pulse = document.createElement('span');
+      pulse.className = 'pulse';
+      cellActive.appendChild(pulse);
+    }
+  }
+  // row click opens drawer (but ignore clicks on the action cell or the Jaeger link)
+  tr.addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-stop]')) return;
+    if (ev.target.closest('.cell-active')) return;
+    openDrawer(s);
+  });
+  return tr;
+}
+
+function renderActivity(st) {
+  if (!st.active) return '<span class="dim">—</span>';
+  return `<span>${st.sent || 0} sent · ${st.errors || 0} errors</span>`;
+}
+
+function renderLast(scenarioId) {
+  const last = state.history.filter((h) => h.scenario_id === scenarioId).slice(-1)[0];
+  if (!last) return '<span class="dim">—</span>';
+  return relativeTime(last.ended_at || last.started_at);
+}
+
+function relativeTime(iso) {
+  if (!iso) return 'now';
+  const diffMs = Date.now() - new Date(iso).getTime();
+  if (diffMs < 5000) return 'now';
+  if (diffMs < 60_000) return `${Math.round(diffMs / 1000)}s ago`;
+  if (diffMs < 3_600_000) return `${Math.round(diffMs / 60_000)}m ago`;
+  return `${Math.round(diffMs / 3_600_000)}h ago`;
+}
+
+async function fireBurst(id) {
+  const knobs = drawerKnobs(id);
+  const result = await postJson(`/api/scenarios/${id}/run`, knobs);
+  if (result.status === 'cap_exceeded') showToast(result.reason || 'in-flight cap reached');
+}
+
+async function startSustained(id) {
+  const knobs = drawerKnobs(id);
+  await postJson(`/api/scenarios/${id}/run`, knobs);
+}
+
+async function stopScenario(id) {
+  await fetch(`/api/scenarios/${id}/stop`, { method: 'POST' });
+}
+
+async function postJson(url, body) {
+  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+  return res.json();
+}
+
+function showToast(msg) {
+  const el = $('#banner');
+  el.textContent = msg;
+  el.hidden = false;
+  setTimeout(() => { el.hidden = true; }, 4000);
+}
+
+function escape(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' })[c]); }
+
+function jaegerUrl(scenarioId) {
+  const tags = encodeURIComponent(JSON.stringify({ 'scenario.id': scenarioId }));
+  return `http://localhost:16686/search?service=traffic-generator&tags=${tags}&lookback=1h`;
+}
+
+// Drawer
+function openDrawer(s) {
+  openDrawerFor = s;
+  $('#drawer').hidden = false;
+  $('#drawer-title').textContent = s.name;
+  renderDrawerKnobs(s);
+  renderDrawerHistory(s);
+}
+
+function closeDrawer() {
+  openDrawerFor = null;
+  $('#drawer').hidden = true;
+}
+
+function renderDrawerKnobs(s) {
+  const form = $('#drawer-knobs');
+  form.innerHTML = '';
+  const fields = knobFieldsFor(s);
+  for (const [k, v] of Object.entries(fields)) {
+    const label = document.createElement('label');
+    label.innerHTML = `<span>${k}</span><input name="${k}" value="${v}">`;
+    form.appendChild(label);
+  }
+}
+
+function knobFieldsFor(s) {
+  if (s.mode === 'burst') return { count: s.defaults.burst?.count ?? 10, concurrency: s.defaults.burst?.concurrency ?? 5 };
+  if (s.mode === 'sustained') return { rps: s.defaults.sustained?.rps ?? 1, duration: s.defaults.sustained?.duration ?? 'forever' };
+  if (s.mode === 'ramp') return { baseRps: s.defaults.ramp?.baseRps ?? 1, maxRps: s.defaults.ramp?.maxRps ?? 50, rampDuration: s.defaults.ramp?.rampDuration ?? 60 };
+  return {};
+}
+
+function drawerKnobs(id) {
+  if (!openDrawerFor || openDrawerFor.id !== id) return {};
+  const form = $('#drawer-knobs');
+  const out = {};
+  for (const input of form.querySelectorAll('input')) {
+    const v = input.value;
+    out[input.name] = isNaN(Number(v)) ? v : Number(v);
+  }
+  return out;
+}
+
+function renderDrawerHistory(s) {
+  const ul = $('#drawer-history');
+  ul.innerHTML = '';
+  const items = state.history.filter((h) => h.scenario_id === s.id).slice(-5).reverse();
+  if (items.length === 0) {
+    ul.innerHTML = '<li class="dim">no runs yet</li>';
+    return;
+  }
+  for (const it of items) {
+    const li = document.createElement('li');
+    li.innerHTML = `<span>${it.run_id.slice(-8)}</span><a href="${it.jaeger_url || jaegerUrl(s.id)}" target="_blank" rel="noopener">Jaeger →</a>`;
+    ul.appendChild(li);
+  }
+}
+
+bootstrap();
