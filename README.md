@@ -132,7 +132,13 @@ open http://localhost:8086
 cd traffic-gen && npm test
 ```
 
+### Customer demo
+
+- Walkthrough: [`docs/demo/customer-demo-script.md`](docs/demo/customer-demo-script.md) — ~20-min script for showing OTel data landing in Helix AIOps, with pre-flight checks, four scripted scenes, Q&A, and a recovery playbook
+
 ### Design docs
 
-- Spec: [`docs/superpowers/specs/2026-05-22-traffic-generator-design.md`](docs/superpowers/specs/2026-05-22-traffic-generator-design.md)
-- Implementation plan: [`docs/superpowers/plans/2026-05-22-traffic-generator.md`](docs/superpowers/plans/2026-05-22-traffic-generator.md)
+- v1 spec: [`docs/superpowers/specs/2026-05-22-traffic-generator-design.md`](docs/superpowers/specs/2026-05-22-traffic-generator-design.md)
+- v1 implementation plan: [`docs/superpowers/plans/2026-05-22-traffic-generator.md`](docs/superpowers/plans/2026-05-22-traffic-generator.md)
+- Enhanced instrumentation spec: [`docs/superpowers/specs/2026-05-23-enhanced-instrumentation-design.md`](docs/superpowers/specs/2026-05-23-enhanced-instrumentation-design.md)
+- Enhanced instrumentation plan: [`docs/superpowers/plans/2026-05-23-enhanced-instrumentation.md`](docs/superpowers/plans/2026-05-23-enhanced-instrumentation.md)
