@@ -19,6 +19,7 @@ function subscribeSSE() {
     state = JSON.parse(e.data);
     renderTable();
     renderHeader();
+    updateUnreachableBanner();
     if (openDrawerFor) renderDrawerHistory(openDrawerFor);
   });
   es.onerror = () => console.warn('SSE disconnected, browser will retry');
@@ -143,6 +144,23 @@ function showToast(msg) {
   el.textContent = msg;
   el.hidden = false;
   setTimeout(() => { el.hidden = true; }, 4000);
+}
+
+function updateUnreachableBanner() {
+  const el = $('#banner');
+  // find any scenario with last_error set
+  const unreachable = Object.entries(state.scenarios || {})
+    .find(([, sc]) => sc.last_error === 'hotrod_unreachable');
+  if (unreachable) {
+    const [id] = unreachable;
+    el.textContent = `Hotrod unreachable — ${id} stopped after 3 consecutive failures`;
+    el.hidden = false;
+  } else {
+    // only hide if the banner is showing an unreachable message (don't clobber a toast)
+    if (el.textContent.startsWith('Hotrod unreachable')) {
+      el.hidden = true;
+    }
+  }
 }
 
 function escape(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' })[c]); }

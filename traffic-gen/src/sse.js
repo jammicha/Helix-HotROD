@@ -14,7 +14,7 @@ export function createSseBroadcaster({ tracker, scenarios, coalesceMs = 100, jae
     for (const id of Object.keys(scenarios)) {
       const st = stateMap[id];
       scenariosOut[id] = st
-        ? { active: st.active, mode: st.mode, run_id: st.runId, sent: st.sent, errors: st.errors, started_at: st.startedAt }
+        ? { active: st.active, mode: st.mode, run_id: st.runId, sent: st.sent, errors: st.errors, started_at: st.startedAt, last_error: st.lastError || null }
         : { active: false, mode: scenarios[id].mode };
     }
     return {

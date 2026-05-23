@@ -5,7 +5,7 @@ export function createTracker({ maxInFlight, historyLimit = 20 } = {}) {
   }
 
   let inFlight = 0;
-  const scenarioState = new Map(); // id -> { active, runId, mode, startedAt, sent, errors }
+  const scenarioState = new Map(); // id -> { active, runId, mode, startedAt, sent, errors, lastError }
   const history = []; // [{ runId, scenarioId, startedAt, endedAt }]
 
   return {
@@ -32,6 +32,7 @@ export function createTracker({ maxInFlight, historyLimit = 20 } = {}) {
         startedAt: new Date().toISOString(),
         sent: 0,
         errors: 0,
+        lastError: null,
       });
     },
     markStop: (id) => {
@@ -45,6 +46,14 @@ export function createTracker({ maxInFlight, historyLimit = 20 } = {}) {
     incrementErrors: (id) => {
       const cur = scenarioState.get(id);
       if (cur) cur.errors += 1;
+    },
+    setError: (id, errorCode) => {
+      const cur = scenarioState.get(id);
+      if (cur) scenarioState.set(id, { ...cur, lastError: errorCode });
+    },
+    clearError: (id) => {
+      const cur = scenarioState.get(id);
+      if (cur && cur.lastError) scenarioState.set(id, { ...cur, lastError: null });
     },
     scenarioState: (id) => scenarioState.get(id),
     all: () => Object.fromEntries(scenarioState),
