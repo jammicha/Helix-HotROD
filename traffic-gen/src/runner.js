@@ -64,11 +64,88 @@ export function createRunner({ tracker, hotrodUrl }) {
     return { status: 'completed', runId };
   }
 
+  function runSustained(scenario, params) {
+    const rps = Number(params.rps ?? scenario.defaults.sustained?.rps ?? 1);
+    const duration = params.duration ?? scenario.defaults.sustained?.duration ?? 'forever';
+    return startSustainedLike(scenario, { rps, duration, modeLabel: 'sustained', getRpsAt: () => rps });
+  }
+
+  function startSustainedLike(scenario, { rps, duration, modeLabel, getRpsAt }) {
+    if (activeAborts.has(scenario.id)) {
+      return { status: 'already_running', runId: tracker.scenarioState(scenario.id)?.runId };
+    }
+    const runId = mintRunId();
+    const startedAt = new Date().toISOString();
+    tracker.markStart(scenario.id, { runId, mode: modeLabel });
+
+    const rootSpan = startScenarioRoot(scenario.id, { mode: modeLabel, runId, params: { rps, duration } });
+    const ctrl = new AbortController();
+    activeAborts.set(scenario.id, ctrl);
+
+    let iteration = 0;
+    const tickStart = Date.now();
+
+    const tick = async () => {
+      if (ctrl.signal.aborted) return;
+      const currentRps = getRpsAt(Date.now() - tickStart);
+      if (currentRps <= 0) return scheduleNext();
+      if (!tracker.canReserve(1)) {
+        rootSpan.addEvent('request.refused_safety_cap');
+        return scheduleNext();
+      }
+      tracker.reserve(1);
+      const { customerId } = scenario.nextCall(iteration++, { runSeed: runId });
+      fireOne({ rootSpan, iteration, customerId, scenarioId: scenario.id })
+        .catch(() => { tracker.incrementErrors(scenario.id); })
+        .finally(() => tracker.release(1));
+      scheduleNext();
+    };
+
+    function scheduleNext() {
+      if (ctrl.signal.aborted) return;
+      const currentRps = getRpsAt(Date.now() - tickStart);
+      const intervalMs = currentRps > 0 ? 1000 / currentRps : 1000;
+      const timer = setTimeout(tick, intervalMs);
+      ctrl.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+    }
+
+    // duration timeout
+    if (duration !== 'forever') {
+      const ms = Number(duration) * 1000;
+      const stopTimer = setTimeout(() => ctrl.abort(), ms);
+      ctrl.signal.addEventListener('abort', () => clearTimeout(stopTimer), { once: true });
+    }
+
+    // cleanup on abort
+    ctrl.signal.addEventListener('abort', () => {
+      activeAborts.delete(scenario.id);
+      tracker.markStop(scenario.id);
+      const endedAt = new Date().toISOString();
+      tracker.recordRun({ runId, scenarioId: scenario.id, startedAt, endedAt });
+      endScenarioRoot(rootSpan, 'stopped');
+    }, { once: true });
+
+    scheduleNext();
+    return { status: 'started', runId };
+  }
+
   return {
     async run(scenario, params = {}) {
       if (scenario.mode === 'burst') return runBurst(scenario, params);
+      if (scenario.mode === 'sustained') return runSustained(scenario, params);
       throw new Error(`mode not implemented yet: ${scenario.mode}`);
     },
-    activeAborts, // exposed for stop() in later tasks
+    stop(scenarioId) {
+      const ctrl = activeAborts.get(scenarioId);
+      if (!ctrl) return { status: 'not_running' };
+      ctrl.abort();
+      return { status: 'stopped' };
+    },
+    stopAll() {
+      const ids = [...activeAborts.keys()];
+      for (const id of ids) activeAborts.get(id)?.abort();
+      return { stopped: ids.length };
+    },
+    activeIds: () => [...activeAborts.keys()],
   };
 }

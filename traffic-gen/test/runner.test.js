@@ -67,3 +67,51 @@ describe('runner — burst mode', () => {
     expect(seen.size).toBe(1);
   });
 });
+
+describe('runner — sustained mode', () => {
+  let hr, tracker, runner;
+
+  beforeEach(async () => {
+    hr = await startMockHotrod();
+    tracker = createTracker({ maxInFlight: 100 });
+    runner = createRunner({ tracker, hotrodUrl: hr.url });
+  });
+
+  afterEach(async () => { await hr.close(); });
+
+  test('fires at approximately the configured rps', async () => {
+    const result = await runner.run(getScenario('error_storm'), { rps: 20, duration: 0.5 });
+    expect(result.status).toBe('started'); // sustained returns immediately
+    // wait for it to run
+    await new Promise((r) => setTimeout(r, 600));
+    // expect ~10 requests (20 rps × 0.5s), allow generous slack for timer jitter
+    expect(hr.requests.length).toBeGreaterThanOrEqual(6);
+    expect(hr.requests.length).toBeLessThanOrEqual(14);
+  });
+
+  test('stop() cancels a sustained scenario', async () => {
+    const result = await runner.run(getScenario('error_storm'), { rps: 100, duration: 'forever' });
+    await new Promise((r) => setTimeout(r, 80));
+    const before = hr.requests.length;
+    runner.stop('error_storm');
+    await new Promise((r) => setTimeout(r, 120));
+    const after = hr.requests.length;
+    // after stop, growth should be small (in-flight settle) but not match a continued rate
+    expect(after - before).toBeLessThan(10);
+    expect(tracker.isActive('error_storm')).toBe(false);
+  });
+
+  test('skips ticks when in-flight cap is reached', async () => {
+    hr.setLatency(200); // each request slow so cap fills
+    const tracker = createTracker({ maxInFlight: 3 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url });
+    runner.run(getScenario('error_storm'), { rps: 50, duration: 0.3 });
+    await new Promise((r) => setTimeout(r, 350));
+    // with cap of 3 and 200ms-latency requests, only ~3-5 should have been fired
+    expect(hr.requests.length).toBeLessThanOrEqual(8);
+  });
+
+  test('stop() on a not-running scenario is a no-op', () => {
+    expect(() => runner.stop('happy_path')).not.toThrow();
+  });
+});
