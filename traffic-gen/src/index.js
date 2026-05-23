@@ -1,3 +1,7 @@
+// src/index.js
+import { startOtel } from './otel.js';
+startOtel(); // must come before any other import that uses http
+
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
