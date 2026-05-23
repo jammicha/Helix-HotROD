@@ -3,8 +3,11 @@ import { NodeSDK } from '@opentelemetry/sdk-node';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
 import { Resource } from '@opentelemetry/resources';
-import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
-import { trace, context, SpanKind, SpanStatusCode, propagation } from '@opentelemetry/api';
+import {
+  ATTR_SERVICE_NAME,
+  ATTR_SERVICE_VERSION,
+} from '@opentelemetry/semantic-conventions';
+import { trace, context, SpanKind, SpanStatusCode, propagation, ROOT_CONTEXT } from '@opentelemetry/api';
 import { LoggerProvider, BatchLogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
 import { logs } from '@opentelemetry/api-logs';
@@ -12,14 +15,24 @@ import { ulid } from 'ulid';
 
 const SERVICE_NAME = process.env.OTEL_SERVICE_NAME || 'traffic-generator';
 const SERVICE_VERSION = '0.1.0';
+const SERVICE_NAMESPACE = process.env.OTEL_SERVICE_NAMESPACE || 'jaeger-hotrod';
+const DEPLOYMENT_ENV = process.env.OTEL_DEPLOYMENT_ENVIRONMENT || 'local';
+
+function buildResource() {
+  return new Resource({
+    [ATTR_SERVICE_NAME]: SERVICE_NAME,
+    [ATTR_SERVICE_VERSION]: SERVICE_VERSION,
+    // OTel-standard namespace for logical service grouping in AIOps / Jaeger / etc.
+    'service.namespace': SERVICE_NAMESPACE,
+    // k8s-style namespace too, in case downstream consumers key on it
+    'k8s.namespace.name': SERVICE_NAMESPACE,
+    'deployment.environment': DEPLOYMENT_ENV,
+  });
+}
 
 export function startOtel() {
   const sdk = new NodeSDK({
-    resource: new Resource({
-      [ATTR_SERVICE_NAME]: SERVICE_NAME,
-      [ATTR_SERVICE_VERSION]: SERVICE_VERSION,
-      'deployment.environment': 'local',
-    }),
+    resource: buildResource(),
     traceExporter: new OTLPTraceExporter({
       url: `${process.env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://otel-collector:4318'}/v1/traces`,
     }),
@@ -31,12 +44,7 @@ export function startOtel() {
   sdk.start();
 
   // Init logs pipeline (separate from trace SDK)
-  const resource = new Resource({
-    [ATTR_SERVICE_NAME]: SERVICE_NAME,
-    [ATTR_SERVICE_VERSION]: SERVICE_VERSION,
-    'deployment.environment': 'local',
-  });
-  const loggerProvider = new LoggerProvider({ resource });
+  const loggerProvider = new LoggerProvider({ resource: buildResource() });
   loggerProvider.addLogRecordProcessor(new BatchLogRecordProcessor(new OTLPLogExporter({
     url: `${process.env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://otel-collector:4318'}/v1/logs`,
   })));
@@ -52,73 +60,46 @@ export function mintRunId() {
 }
 
 /**
- * Open a scenario root span. Caller MUST call .end() when the run completes.
+ * Run `fn(iterSpan)` as a brand-new ROOT trace (one trace per iteration).
+ * Each call gets its own trace_id — hotrod spans become children via W3C
+ * traceparent propagation. Scenario context lives as attributes on the
+ * iteration root (scenario.id, scenario.run_id, scenario.mode) so AIOps
+ * can filter / group iterations of the same run.
+ *
+ * Sets baggage entries that propagate via W3C baggage header for any
+ * downstream consumer that promotes baggage to attributes.
  */
-export function startScenarioRoot(scenarioId, { mode, runId, params }) {
-  const span = tracer.startSpan(`scenario.${scenarioId}`, {
-    kind: SpanKind.INTERNAL,
-    attributes: {
-      'scenario.id': scenarioId,
-      'scenario.mode': mode,
-      'scenario.run_id': runId,
-      ...flattenParams(params),
-    },
-  });
-  return span;
-}
-
-/**
- * Run `fn(iterSpan)` inside an `scenario.iteration` child of `rootSpan`.
- * `fn` receives the iteration span as its first argument so callers can addEvent.
- * Sets traceparent context for outbound HTTP propagation.
- * Optionally sets baggage entries that propagate via W3C baggage header.
- */
-export async function withIteration(rootSpan, { iteration, targetCustomerId, baggageEntries }, fn) {
-  const ctx = trace.setSpan(context.active(), rootSpan);
-  const child = tracer.startSpan('scenario.iteration', {
+export async function withIteration({ iteration, targetCustomerId, baggageEntries, scenarioAttributes }, fn) {
+  // ROOT_CONTEXT has no parent span → the iteration becomes a root span
+  // (and thus its own trace).
+  const iterSpan = tracer.startSpan('scenario.iteration', {
     kind: SpanKind.INTERNAL,
     attributes: {
       'scenario.iteration': iteration,
       'scenario.target_customer_id': targetCustomerId,
+      ...(scenarioAttributes || {}),
     },
-  }, ctx);
-  let childCtx = trace.setSpan(ctx, child);
+  }, ROOT_CONTEXT);
+
+  let iterCtx = trace.setSpan(ROOT_CONTEXT, iterSpan);
   if (baggageEntries && Object.keys(baggageEntries).length > 0) {
     const bagInput = {};
     for (const [k, v] of Object.entries(baggageEntries)) {
       bagInput[k] = { value: String(v) };
     }
     const baggage = propagation.createBaggage(bagInput);
-    childCtx = propagation.setBaggage(childCtx, baggage);
+    iterCtx = propagation.setBaggage(iterCtx, baggage);
   }
   try {
-    const result = await context.with(childCtx, fn, undefined, child);
+    const result = await context.with(iterCtx, fn, undefined, iterSpan);
     return result;
   } catch (err) {
-    child.recordException(err);
-    child.setStatus({ code: SpanStatusCode.ERROR, message: err.message });
+    iterSpan.recordException(err);
+    iterSpan.setStatus({ code: SpanStatusCode.ERROR, message: err.message });
     throw err;
   } finally {
-    child.end();
+    iterSpan.end();
   }
-}
-
-export function recordRefusedSafetyCap(rootSpan) {
-  rootSpan.addEvent('request.refused_safety_cap');
-}
-
-export function endScenarioRoot(rootSpan, reason = 'completed') {
-  rootSpan.addEvent(`scenario.${reason}`);
-  rootSpan.end();
-}
-
-function flattenParams(params = {}) {
-  const out = {};
-  for (const [k, v] of Object.entries(params)) {
-    if (v == null) continue;
-    out[`scenario.params.${k}`] = typeof v === 'object' ? JSON.stringify(v) : v;
-  }
-  return out;
 }
 
 export { trace as _trace, context as _context }; // exposed for tests if needed

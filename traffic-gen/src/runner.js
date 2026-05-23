@@ -1,24 +1,26 @@
 // src/runner.js
 import pLimit from 'p-limit';
-import {
-  mintRunId,
-  startScenarioRoot,
-  withIteration,
-  endScenarioRoot,
-} from './otel.js';
+import { mintRunId, withIteration } from './otel.js';
 import { syntheticAttributes } from './synthetic.js';
 import { log } from './log.js';
 
-export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rolloverMs = 5 * 60 * 1000 }) {
+export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3 }) {
   if (!tracker) throw new Error('tracker is required');
   if (!hotrodUrl) throw new Error('hotrodUrl is required');
 
   const activeAborts = new Map(); // scenarioId -> AbortController
   const consecutiveFailures = new Map(); // scenarioId -> count
 
-  async function fireOne({ rootSpan, iteration, customerId, scenarioId, runId, mode }) {
+  async function fireOne({ iteration, customerId, scenarioId, runId, mode }) {
     tracker.incrementSent(scenarioId);
     const baggageEntries = {
+      'scenario.id': scenarioId,
+      'scenario.run_id': runId,
+      'scenario.mode': mode,
+    };
+    // Each iteration becomes its own root trace, carrying scenario context
+    // as attributes so AIOps / Jaeger can filter / group by scenario.id.
+    const scenarioAttributes = {
       'scenario.id': scenarioId,
       'scenario.run_id': runId,
       'scenario.mode': mode,
@@ -28,7 +30,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
     const baggageHeader = Object.entries(baggageEntries)
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
       .join(',');
-    return withIteration(rootSpan, { iteration, targetCustomerId: customerId, baggageEntries }, async (iterSpan) => {
+    return withIteration({ iteration, targetCustomerId: customerId, baggageEntries, scenarioAttributes }, async (iterSpan) => {
       iterSpan.addEvent('request.enqueued');
       iterSpan.setAttributes(syntheticAttributes());
       let success = false;
@@ -90,26 +92,19 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
       'scenario.mode': 'burst',
     });
 
-    const rootSpan = startScenarioRoot(scenario.id, {
-      mode: 'burst',
-      runId,
-      params: { count, concurrency, ...params },
-    });
-
     const limit = pLimit(concurrency);
     const tasks = [];
     for (let i = 0; i < count; i++) {
       const { customerId } = scenario.nextCall(i, { runSeed: runId });
       tasks.push(limit(() => {
         tracker.reserve(1);
-        return fireOne({ rootSpan, iteration: i, customerId, scenarioId: scenario.id, runId, mode: 'burst' })
+        return fireOne({ iteration: i, customerId, scenarioId: scenario.id, runId, mode: 'burst' })
           .catch(() => { /* fireOne already incremented errors; this just suppresses the rejection */ })
           .finally(() => tracker.release(1));
       }));
     }
     await Promise.all(tasks);
 
-    endScenarioRoot(rootSpan, 'completed');
     log.info(`scenario.${scenario.id} completed`, {
       'scenario.id': scenario.id,
       'scenario.run_id': runId,
@@ -145,53 +140,35 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
     if (activeAborts.has(scenario.id)) {
       return { status: 'already_running', runId: tracker.scenarioState(scenario.id)?.runId };
     }
-    const initialRunId = mintRunId();
+    const runId = mintRunId();
     const startedAt = new Date().toISOString();
     const ctrl = new AbortController();
     activeAborts.set(scenario.id, ctrl);
-    tracker.markStart(scenario.id, { runId: initialRunId, mode: modeLabel });
+    tracker.markStart(scenario.id, { runId, mode: modeLabel });
     log.info(`scenario.${scenario.id} started`, {
       'scenario.id': scenario.id,
-      'scenario.run_id': initialRunId,
+      'scenario.run_id': runId,
       'scenario.mode': modeLabel,
     });
 
-    let currentRoot = startScenarioRoot(scenario.id, { mode: modeLabel, runId: initialRunId, params: { rps, duration } });
-    let currentRunId = initialRunId;
-    let currentStartedAt = startedAt;
     let iteration = 0;
     const tickStart = Date.now();
-
-    function rollover() {
-      if (ctrl.signal.aborted) return;
-      // close prior root, record run, mint new
-      endScenarioRoot(currentRoot, 'completed');
-      const endedAt = new Date().toISOString();
-      tracker.recordRun({ runId: currentRunId, scenarioId: scenario.id, startedAt: currentStartedAt, endedAt });
-      currentRunId = mintRunId();
-      currentStartedAt = new Date().toISOString();
-      tracker.markStart(scenario.id, { runId: currentRunId, mode: modeLabel });
-      currentRoot = startScenarioRoot(scenario.id, { mode: modeLabel, runId: currentRunId, params: { rps, duration } });
-      iteration = 0;
-      scheduleRollover();
-    }
-
-    function scheduleRollover() {
-      const t = setTimeout(rollover, rolloverMs);
-      ctrl.signal.addEventListener('abort', () => clearTimeout(t), { once: true });
-    }
 
     const tick = () => {
       if (ctrl.signal.aborted) return;
       const currentRps = getRpsAt(Date.now() - tickStart);
       if (currentRps <= 0) return scheduleNext();
       if (!tracker.canReserve(1)) {
-        currentRoot.addEvent('request.refused_safety_cap');
+        // Cap reached — record as a log event (no scenario root span exists anymore)
+        log.warn(`request.refused_safety_cap (scenario=${scenario.id})`, {
+          'scenario.id': scenario.id,
+          'scenario.run_id': runId,
+        });
         return scheduleNext();
       }
       tracker.reserve(1);
-      const { customerId } = scenario.nextCall(iteration++, { runSeed: currentRunId });
-      fireOne({ rootSpan: currentRoot, iteration, customerId, scenarioId: scenario.id, runId: currentRunId, mode: modeLabel })
+      const { customerId } = scenario.nextCall(iteration++, { runSeed: runId });
+      fireOne({ iteration, customerId, scenarioId: scenario.id, runId, mode: modeLabel })
         .catch(() => { /* fireOne already incremented errors; this just suppresses the rejection */ })
         .finally(() => tracker.release(1));
       scheduleNext();
@@ -216,16 +193,14 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, rol
       tracker.markStop(scenario.id);
       log.info(`scenario.${scenario.id} stopped`, {
         'scenario.id': scenario.id,
-        'scenario.run_id': currentRunId,
+        'scenario.run_id': runId,
       });
-      endScenarioRoot(currentRoot, 'stopped');
       const endedAt = new Date().toISOString();
-      tracker.recordRun({ runId: currentRunId, scenarioId: scenario.id, startedAt: currentStartedAt, endedAt });
+      tracker.recordRun({ runId, scenarioId: scenario.id, startedAt, endedAt });
     }, { once: true });
 
     scheduleNext();
-    scheduleRollover();
-    return { status: 'started', runId: initialRunId };
+    return { status: 'started', runId };
   }
 
   return {

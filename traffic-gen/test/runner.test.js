@@ -259,35 +259,48 @@ describe('runner — baggage propagation', () => {
   });
 });
 
-describe('runner — sustained root-span rollover', () => {
-  test('rolls over the root span after the configured wall-clock interval', async () => {
-    const hr = await startMockHotrod();
-    const tracker = createTracker({ maxInFlight: 100 });
-    // shrink rollover to 200ms so the test isn't slow
-    const runner = createRunner({ tracker, hotrodUrl: hr.url, rolloverMs: 200 });
-    const result = await runner.run(getScenario('error_storm'), { rps: 20, duration: 'forever' });
-    const firstRunId = result.runId;
-    await new Promise((r) => setTimeout(r, 500));
-    const state = tracker.scenarioState('error_storm');
-    expect(state.active).toBe(true);
-    expect(state.runId).not.toBe(firstRunId); // a fresh run_id was minted
-    runner.stop('error_storm');
-    await hr.close();
+describe('runner — per-iteration traces', () => {
+  beforeEach(() => {
+    exporter.reset();
   });
 
-  test('rollover records the previous run in history and starts a new one', async () => {
+  test('each iteration is its own root trace (unique trace_id, no parent span)', async () => {
     const hr = await startMockHotrod();
-    const tracker = createTracker({ maxInFlight: 100 });
-    const runner = createRunner({ tracker, hotrodUrl: hr.url, rolloverMs: 150 });
-    const r1 = await runner.run(getScenario('error_storm'), { rps: 20, duration: 'forever' });
-    await new Promise((r) => setTimeout(r, 400));
-    runner.stop('error_storm');
-    await new Promise((r) => setTimeout(r, 80));
-    const hist = tracker.historyFor('error_storm');
-    // expect at least 2 history entries: original run + rollover(s)
-    expect(hist.length).toBeGreaterThanOrEqual(2);
-    expect(hist.find((h) => h.runId === r1.runId)).toBeTruthy();
-    await hr.close();
+    try {
+      const tracker = createTracker({ maxInFlight: 100 });
+      const runner = createRunner({ tracker, hotrodUrl: hr.url });
+      await runner.run(getScenario('route_saturation'), { count: 5, concurrency: 5 });
+
+      const iterSpans = exporter.getFinishedSpans().filter((s) => s.name === 'scenario.iteration');
+      expect(iterSpans.length).toBe(5);
+
+      // Each iteration span should have no parent (it's a root)
+      for (const s of iterSpans) {
+        expect(s.parentSpanContext?.spanId).toBeUndefined();
+      }
+
+      // Each iteration should have a unique trace_id (5 distinct traces)
+      const traceIds = new Set(iterSpans.map((s) => s.spanContext().traceId));
+      expect(traceIds.size).toBe(5);
+    } finally {
+      await hr.close();
+    }
+  });
+
+  test('iteration root carries scenario.id, scenario.run_id, scenario.mode as attributes', async () => {
+    const hr = await startMockHotrod();
+    try {
+      const tracker = createTracker({ maxInFlight: 100 });
+      const runner = createRunner({ tracker, hotrodUrl: hr.url });
+      const result = await runner.run(getScenario('route_saturation'), { count: 1, concurrency: 1 });
+
+      const iterSpan = exporter.getFinishedSpans().find((s) => s.name === 'scenario.iteration');
+      expect(iterSpan.attributes['scenario.id']).toBe('route_saturation');
+      expect(iterSpan.attributes['scenario.run_id']).toBe(result.runId);
+      expect(iterSpan.attributes['scenario.mode']).toBe('burst');
+    } finally {
+      await hr.close();
+    }
   });
 });
 
