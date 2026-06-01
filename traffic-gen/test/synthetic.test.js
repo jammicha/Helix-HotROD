@@ -6,9 +6,24 @@ const VALID_REGIONS = ['us-east-1', 'us-west-2', 'eu-west-1', 'ap-southeast-1'];
 const VALID_DEVICES = ['mobile', 'desktop', 'tablet'];
 
 describe('syntheticAttributes', () => {
-  test('returns the 4 expected keys', () => {
+  test('returns the 6 expected keys', () => {
     const a = syntheticAttributes();
-    expect(Object.keys(a).sort()).toEqual(['device.type', 'geo.region', 'session.id', 'user.tier']);
+    expect(Object.keys(a).sort()).toEqual(['device.type', 'geo.region', 'order.value', 'session.id', 'user.is_vip', 'user.tier']);
+  });
+
+  test('user.is_vip is true only for gold tier, and order.value maps appropriately', () => {
+    for (let i = 0; i < 200; i++) {
+      const a = syntheticAttributes();
+      if (a['user.tier'] === 'gold') {
+        expect(a['user.is_vip']).toBe(true);
+        expect(a['order.value']).toBeGreaterThanOrEqual(100);
+        expect(a['order.value']).toBeLessThanOrEqual(500);
+      } else {
+        expect(a['user.is_vip']).toBe(false);
+        expect(a['order.value']).toBeGreaterThanOrEqual(10);
+        expect(a['order.value']).toBeLessThanOrEqual(100);
+      }
+    }
   });
 
   test('user.tier is one of the valid values', () => {

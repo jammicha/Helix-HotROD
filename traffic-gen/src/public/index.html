@@ -4,8 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hotrod Traffic Generator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&family=Source+Code+Pro:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=2.0.1">
 </head>
 <body>
   <header class="app-header">
@@ -14,28 +17,36 @@
       <span id="in-flight" class="in-flight">0 / 100 in flight</span>
       <a id="jaeger-link" href="http://localhost:16686" target="_blank" rel="noopener">Jaeger →</a>
       <label class="advanced-toggle"><input type="checkbox" id="advanced"> Advanced</label>
+      <button id="theme-toggle" class="theme-toggle" type="button" title="Toggle Theme" aria-label="Toggle Theme">🌙</button>
       <button id="stop-all" type="button" class="danger">Stop all</button>
     </div>
   </header>
 
   <div id="banner" class="banner" hidden></div>
 
-  <main>
-    <table id="scenarios">
-      <thead>
-        <tr>
-          <th>Scenario</th>
-          <th>Active</th>
-          <th>Mode</th>
-          <th>Knobs</th>
-          <th class="advanced-only">Run ID</th>
-          <th>Activity</th>
-          <th>Last run</th>
-          <th class="advanced-only">Last error</th>
-        </tr>
-      </thead>
-      <tbody id="scenario-rows"></tbody>
-    </table>
+  <main class="dashboard-layout">
+    <!-- Active Generators Section -->
+    <section id="active-bucket" class="bucket-section active-bucket-section">
+      <div class="bucket-header">
+        <h2 class="bucket-title">
+          <span class="active-pulse-dot"></span>
+          Active Generators
+          <span id="active-count" class="count-badge">0</span>
+        </h2>
+      </div>
+      <div id="active-content" class="bucket-content"></div>
+    </section>
+
+    <!-- Available Scenarios Section -->
+    <section id="inactive-bucket" class="bucket-section available-bucket-section">
+      <div class="bucket-header">
+        <h2 class="bucket-title">
+          Available Scenarios
+          <span id="inactive-count" class="count-badge">0</span>
+        </h2>
+      </div>
+      <div id="inactive-content" class="bucket-content"></div>
+    </section>
   </main>
 
   <aside id="drawer" class="drawer" hidden>
@@ -51,6 +62,8 @@
     </div>
   </aside>
 
-  <script src="/app.js" type="module"></script>
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/app.js?v=2.0.1" type="module"></script>
 </body>
 </html>

@@ -134,6 +134,17 @@ describe('runner — sustained mode', () => {
     expect(tracker.isActive('error_storm')).toBe(false);
   });
 
+  test('respects string-based duration (e.g. "0.5s", "1s") in sustained scenarios', async () => {
+    const tracker = createTracker({ maxInFlight: 100 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url, fluctuate: false });
+    // Use "0.5s" string duration
+    await runner.run(getScenario('error_storm'), { rps: 50, duration: '0.5s' });
+    expect(tracker.isActive('error_storm')).toBe(true);
+    await new Promise((r) => setTimeout(r, 650));
+    // Should have automatically stopped after 0.5s
+    expect(tracker.isActive('error_storm')).toBe(false);
+  });
+
   test('skips ticks when in-flight cap is reached', async () => {
     hr.setLatency(200); // each request slow so cap fills
     const tracker = createTracker({ maxInFlight: 3 });
@@ -291,7 +302,7 @@ describe('runner — per-iteration traces', () => {
       const runner = createRunner({ tracker, hotrodUrl: hr.url });
       await runner.run(getScenario('route_saturation'), { count: 5, concurrency: 5 });
 
-      const iterSpans = exporter.getFinishedSpans().filter((s) => s.name === 'scenario.iteration');
+      const iterSpans = exporter.getFinishedSpans().filter((s) => s.name === 'scenario.route_saturation');
       expect(iterSpans.length).toBe(5);
 
       // Each iteration span should have no parent (it's a root)
@@ -314,7 +325,7 @@ describe('runner — per-iteration traces', () => {
       const runner = createRunner({ tracker, hotrodUrl: hr.url });
       const result = await runner.run(getScenario('route_saturation'), { count: 1, concurrency: 1 });
 
-      const iterSpan = exporter.getFinishedSpans().find((s) => s.name === 'scenario.iteration');
+      const iterSpan = exporter.getFinishedSpans().find((s) => s.name === 'scenario.route_saturation');
       expect(iterSpan.attributes['scenario.id']).toBe('route_saturation');
       expect(iterSpan.attributes['scenario.run_id']).toBe(result.runId);
       expect(iterSpan.attributes['scenario.mode']).toBe('burst');
@@ -337,7 +348,7 @@ describe('runner — iteration span events', () => {
       await runner.run(getScenario('route_saturation'), { count: 1, concurrency: 1 });
 
       const spans = exporter.getFinishedSpans();
-      const iterSpan = spans.find((s) => s.name === 'scenario.iteration');
+      const iterSpan = spans.find((s) => s.name === 'scenario.route_saturation');
       expect(iterSpan).toBeDefined();
       const eventNames = iterSpan.events.map((e) => e.name);
       expect(eventNames).toContain('request.enqueued');
@@ -359,7 +370,7 @@ describe('runner — iteration span events', () => {
       runner.run(getScenario('error_storm'), { rps: 30, duration: 0.2 });
       await new Promise((r) => setTimeout(r, 300));
 
-      const iterSpans = exporter.getFinishedSpans().filter((s) => s.name === 'scenario.iteration');
+      const iterSpans = exporter.getFinishedSpans().filter((s) => s.name === 'scenario.error_storm');
       expect(iterSpans.length).toBeGreaterThan(0);
       const respEvent = iterSpans[0].events.find((e) => e.name === 'response.received');
       expect(respEvent.attributes['http.status_code']).toBe(500);
@@ -381,7 +392,7 @@ describe('runner — synthetic attributes on iteration spans', () => {
       const runner = createRunner({ tracker, hotrodUrl: hr.url });
       await runner.run(getScenario('route_saturation'), { count: 1, concurrency: 1 });
 
-      const iterSpan = exporter.getFinishedSpans().find((s) => s.name === 'scenario.iteration');
+      const iterSpan = exporter.getFinishedSpans().find((s) => s.name === 'scenario.route_saturation');
       expect(iterSpan.attributes['user.tier']).toMatch(/^(bronze|silver|gold)$/);
       expect(iterSpan.attributes['geo.region']).toMatch(/^(us-east-1|us-west-2|eu-west-1|ap-southeast-1)$/);
       expect(iterSpan.attributes['session.id']).toBeDefined();
@@ -391,3 +402,22 @@ describe('runner — synthetic attributes on iteration spans', () => {
     }
   });
 });
+
+describe('runner — chaos error injection', () => {
+  test('increments scenario error count and does not hit the hotrod backend', async () => {
+    const hr = await startMockHotrod();
+    try {
+      const tracker = createTracker({ maxInFlight: 100 });
+      const runner = createRunner({ tracker, hotrodUrl: hr.url });
+      await runner.run(getScenario('route_saturation'), { count: 3, concurrency: 3, errorRate: 100 });
+      
+      const st = tracker.scenarioState('route_saturation');
+      expect(st.sent).toBe(3);
+      expect(st.errors).toBe(3);
+      expect(hr.requests).toHaveLength(0); // requests were not sent to hotrod because of early chaos error
+    } finally {
+      await hr.close();
+    }
+  });
+});
+

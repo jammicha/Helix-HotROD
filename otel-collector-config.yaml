@@ -9,6 +9,25 @@ receivers:
 processors:
   batch:
 
+  # Enrich every span with environment metadata at the collector layer,
+  # demonstrating the collector as a smart processing pipeline.
+  transform/enrich:
+    trace_statements:
+      - context: span
+        statements:
+          - set(attributes["deployment.environment"], "production")
+          - set(attributes["demo.enriched_by"], "otel-collector")
+
+  # Drop internal health-check and Prometheus scrape spans so they don't
+  # pollute the trace backend — a common real-world collector use case.
+  filter/drop_health:
+    error_mode: ignore
+    traces:
+      span:
+        - 'attributes["http.target"] == "/health"'
+        - 'attributes["http.target"] == "/metrics"'
+        - 'resource.attributes["service.name"] == "traffic-generator" and status.code != 2'
+
 exporters:
   otlp/jaeger:
     endpoint: jaeger:4317
@@ -24,6 +43,7 @@ exporters:
       enabled: true
       num_consumers: 100
       queue_size: 10000
+  
 
 connectors:
   spanmetrics:
@@ -39,8 +59,8 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
-      exporters: [otlp/jaeger, debug, otlphttp/helix_sidecar, spanmetrics]
+      processors: [filter/drop_health, transform/enrich, batch]
+      exporters: [otlp/jaeger, debug, spanmetrics, otlphttp/helix_sidecar]
 
     metrics:
       receivers: [otlp, spanmetrics]

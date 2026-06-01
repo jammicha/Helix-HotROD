@@ -26,7 +26,7 @@ export const scenarios = {
     // 1-in-5 Redis flake, and route calc delay. Other scenarios omit it
     // so their stories (queueing, contention, etc.) stay intact.
     clean: true,
-    defaults: { sustained: { rps: 2, duration: 'forever' } },
+    defaults: { sustained: { rps: 2, duration: 'forever', delay: 0, errorRate: 0 } },
     nextCall: () => ({ customerId: pickRandom(VALID_CUSTOMER_IDS) }),
   },
 
@@ -35,7 +35,7 @@ export const scenarios = {
     name: 'error-storm',
     description: 'Unknown customer IDs → 500s',
     mode: 'sustained',
-    defaults: { sustained: { rps: 5, duration: 'forever' } },
+    defaults: { sustained: { rps: 5, duration: 'forever', delay: 0, errorRate: 0 } },
     nextCall: () => ({ customerId: pickRandom(INVALID_CUSTOMER_IDS) }),
   },
 
@@ -44,7 +44,7 @@ export const scenarios = {
     name: 'flaky-downstream',
     description: 'Surfaces Redis 1-in-5 timeout via sustained load',
     mode: 'sustained',
-    defaults: { sustained: { rps: 3, duration: 'forever' } },
+    defaults: { sustained: { rps: 3, duration: 'forever', delay: 0, errorRate: 0 } },
     nextCall: () => ({ customerId: pickRandom(VALID_CUSTOMER_IDS) }),
   },
 
@@ -53,7 +53,7 @@ export const scenarios = {
     name: 'black-friday',
     description: 'MySQL mutex queueing on one customer',
     mode: 'burst',
-    defaults: { burst: { count: 10, concurrency: 10 } },
+    defaults: { burst: { count: 10, concurrency: 10, delay: 0, errorRate: 0 } },
     nextCall: (_iter, opts = {}) => ({ customerId: pinnedCustomerId(opts.runSeed) }),
   },
 
@@ -62,7 +62,7 @@ export const scenarios = {
     name: 'route-saturation',
     description: 'Starves the route worker pool',
     mode: 'burst',
-    defaults: { burst: { count: 30, concurrency: 30 } },
+    defaults: { burst: { count: 30, concurrency: 30, delay: 0, errorRate: 0 } },
     nextCall: () => ({ customerId: pickRandom(VALID_CUSTOMER_IDS) }),
   },
 
@@ -71,7 +71,7 @@ export const scenarios = {
     name: 'mixed-load',
     description: 'Ambient demo traffic, 85/10/5',
     mode: 'sustained',
-    defaults: { sustained: { rps: 5, duration: 'forever' } },
+    defaults: { sustained: { rps: 5, duration: 'forever', delay: 0, errorRate: 0 } },
     nextCall: () => {
       const r = Math.random();
       if (r < 0.85) return { customerId: pickRandom(VALID_CUSTOMER_IDS) };       // healthy
@@ -85,7 +85,7 @@ export const scenarios = {
     name: 'cascading-failure',
     description: 'Ramps 1 → 50 over 60s',
     mode: 'ramp',
-    defaults: { ramp: { baseRps: 1, maxRps: 50, rampDuration: 60 } },
+    defaults: { ramp: { baseRps: 1, maxRps: 50, rampDuration: 60, delay: 0, errorRate: 0 } },
     nextCall: () => ({ customerId: pickRandom(VALID_CUSTOMER_IDS) }),
   },
 };

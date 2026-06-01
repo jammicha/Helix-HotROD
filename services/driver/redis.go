@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"runtime/debug"
 	"sync"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -40,8 +41,12 @@ func newRedis(otelExporter string, metricsFactory metrics.Factory, logger log.Fa
 
 // FindDriverIDs finds IDs of drivers who are near the location.
 func (r *Redis) FindDriverIDs(ctx context.Context, location string) []string {
-	ctx, span := r.tracer.Start(ctx, "FindDriverIDs", trace.WithSpanKind(trace.SpanKindClient))
-	span.SetAttributes(attribute.Key("param.driver.location").String(location))
+	ctx, span := r.tracer.Start(ctx, "Search Driver Locations", trace.WithSpanKind(trace.SpanKindClient))
+	span.SetAttributes(
+		attribute.String("db.system", "redis"),
+		attribute.String("db.statement", fmt.Sprintf("GEORADIUS drivers %s 10km", location)),
+		attribute.Key("param.driver.location").String(location),
+	)
 	defer span.End()
 
 	// LOCAL PATCH (jaeger-hotrod): skip artificial RPC delay when baggage
@@ -62,9 +67,15 @@ func (r *Redis) FindDriverIDs(ctx context.Context, location string) []string {
 
 // GetDriver returns driver and the current car location
 func (r *Redis) GetDriver(ctx context.Context, driverID string) (Driver, error) {
-	ctx, span := r.tracer.Start(ctx, "GetDriver", trace.WithSpanKind(trace.SpanKindClient))
-	span.SetAttributes(attribute.Key("param.driverID").String(driverID))
+	ctx, span := r.tracer.Start(ctx, "Fetch Driver Profile", trace.WithSpanKind(trace.SpanKindClient))
+	span.SetAttributes(
+		attribute.String("db.system", "redis"),
+		attribute.String("db.statement", fmt.Sprintf("GET driver:%s", driverID)),
+		attribute.Key("param.driverID").String(driverID),
+	)
 	defer span.End()
+
+	r.logger.For(ctx).Debug(fmt.Sprintf("Fetching driver profile from cache for driver %s", driverID), zap.String("driver_id", driverID))
 
 	// LOCAL PATCH (jaeger-hotrod): skip artificial delay AND the 1-in-5
 	// timeout flake when baggage `tg.clean=1` is set (baseline scenario).
@@ -72,13 +83,19 @@ func (r *Redis) GetDriver(ctx context.Context, driverID string) (Driver, error) 
 		// simulate RPC delay
 		delay.Sleep(config.RedisGetDelay, config.RedisGetDelayStdDev)
 		if err := r.checkError(); err != nil {
-			span.RecordError(err)
+			r.logger.For(ctx).Warn(fmt.Sprintf("Redis connection flake: read timeout occurred for driver %s", driverID), zap.String("driver_id", driverID))
+			span.RecordError(err,
+				trace.WithAttributes(
+					attribute.String("exception.stacktrace", string(debug.Stack())),
+				),
+			)
 			span.SetStatus(codes.Error, "An error occurred")
 			r.logger.For(ctx).Error("redis timeout", zap.String("driver_id", driverID), zap.Error(err))
 			return Driver{}, err
 		}
 	}
 
+	r.logger.For(ctx).Debug(fmt.Sprintf("Driver profile cache hit successfully for driver %s", driverID), zap.String("driverID", driverID))
 	r.logger.For(ctx).Info("Got driver's ID", zap.String("driverID", driverID))
 
 	// #nosec

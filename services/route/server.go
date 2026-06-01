@@ -7,11 +7,13 @@ package route
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"math/rand"
 	"net/http"
 	"time"
 
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 
@@ -64,6 +66,8 @@ func movedToFrontend(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	span := trace.SpanFromContext(ctx)
+	span.SetName("Calculate Trip ETA")
 	s.logger.For(ctx).Info("HTTP request received", zap.String("method", r.Method), zap.Stringer("url", r.URL))
 	pickup := r.URL.Query().Get("pickup")
 	if pickup == "" {
@@ -77,10 +81,19 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.logger.For(ctx).Debug(fmt.Sprintf("Beginning route calculation from %s to %s", pickup, dropoff), zap.String("pickup", pickup), zap.String("dropoff", dropoff))
 	response := computeRoute(ctx, pickup, dropoff)
+	s.logger.For(ctx).Debug(fmt.Sprintf("Route calculation completed: pickup=%s, dropoff=%s, eta=%s", pickup, dropoff, response.ETA), zap.Duration("eta", response.ETA))
+
+	if response.ETA > 8*time.Minute {
+		s.logger.For(ctx).Warn(fmt.Sprintf("Calculated route ETA exceeds standard SLAs: route from %s to %s took %s", pickup, dropoff, response.ETA), zap.String("pickup", pickup), zap.String("dropoff", dropoff), zap.Duration("eta", response.ETA))
+	}
 
 	data, err := json.Marshal(response)
 	if httperr.HandleError(w, err, http.StatusInternalServerError) {
+		span := trace.SpanFromContext(ctx)
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
 		s.logger.For(ctx).Error("cannot marshal response", zap.Error(err))
 		return
 	}

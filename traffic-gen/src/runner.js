@@ -4,6 +4,21 @@ import { mintRunId, withIteration } from './otel.js';
 import { syntheticAttributes } from './synthetic.js';
 import { log } from './log.js';
 
+function parseDuration(val) {
+  if (val === undefined || val === null) return 'forever';
+  if (typeof val === 'number') return val;
+  const s = String(val).trim().toLowerCase();
+  if (s === '' || s === 'forever' || s === 'infinity' || s === '∞' || s === 'inf') return 'forever';
+  const m = s.match(/^(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)?$/);
+  if (!m) return 'forever';
+  const n = Number(m[1]);
+  if (!isFinite(n) || n <= 0) return 'forever';
+  const u = m[2] || 's';
+  if (u.startsWith('h')) return n * 3600;
+  if (u.startsWith('m')) return n * 60;
+  return n;
+}
+
 export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, fluctuate = true }) {
   if (!tracker) throw new Error('tracker is required');
   if (!hotrodUrl) throw new Error('hotrodUrl is required');
@@ -11,7 +26,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
   const activeAborts = new Map(); // scenarioId -> AbortController
   const consecutiveFailures = new Map(); // scenarioId -> count
 
-  async function fireOne({ iteration, customerId, scenarioId, runId, mode, clean }) {
+  async function fireOne({ iteration, customerId, scenarioId, runId, mode, clean, delay, errorRate }) {
     tracker.incrementSent(scenarioId);
     const baggageEntries = {
       'scenario.id': scenarioId,
@@ -21,6 +36,8 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
     // `tg.clean=1` tells the patched hotrod to skip its synthetic delays
     // and the 1-in-5 Redis flake. Only `baseline` sets clean=true.
     if (clean) baggageEntries['tg.clean'] = '1';
+    if (delay) baggageEntries['chaos.delay'] = String(delay);
+    if (errorRate) baggageEntries['chaos.error_rate'] = String(errorRate);
     // Each iteration becomes its own root trace, carrying scenario context
     // as attributes so AIOps / Jaeger can filter / group by scenario.id.
     const scenarioAttributes = {
@@ -33,54 +50,64 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
     const baggageHeader = Object.entries(baggageEntries)
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
       .join(',');
-    return withIteration({ iteration, targetCustomerId: customerId, baggageEntries, scenarioAttributes }, async (iterSpan) => {
-      iterSpan.addEvent('request.enqueued');
-      iterSpan.setAttributes(syntheticAttributes());
-      let success = false;
-      try {
-        iterSpan.addEvent('request.dispatched', { 'http.url': `/dispatch?customer=${customerId}` });
-        log.info(`request dispatched (customer=${customerId})`, {
-          'scenario.target_customer_id': customerId,
-        });
-        const res = await fetch(`${hotrodUrl}/dispatch?customer=${customerId}`, {
-          headers: { baggage: baggageHeader },
-        });
-        try { await res.text(); } catch { /* ignore */ }
-        // hotrod returns 500 for invalid customer — that's still a "reachable" response
-        success = true;
-        iterSpan.addEvent('response.received', { 'http.status_code': res.status });
-        const sev = res.ok ? 'info' : 'warn';
-        log[sev](`response ${res.status}`, { 'http.status_code': res.status });
-        tracker.clearError(scenarioId);
-        if (!res.ok) tracker.incrementErrors(scenarioId);
-        return { status: res.status };
-      } catch (err) {
-        // network failure — connection refused, reset, timeout
-        tracker.incrementErrors(scenarioId);
-        throw err;
-      } finally {
-        if (success) {
-          consecutiveFailures.set(scenarioId, 0);
-        } else {
-          const next = (consecutiveFailures.get(scenarioId) || 0) + 1;
-          consecutiveFailures.set(scenarioId, next);
-          if (next >= unreachableThreshold) {
-            tracker.setError(scenarioId, 'hotrod_unreachable');
-            log.warn(`hotrod_unreachable: stopping ${scenarioId}`, {
-              'scenario.id': scenarioId,
-              'consecutive_failures': next,
-            });
-            const ctrl = activeAborts.get(scenarioId);
-            if (ctrl) ctrl.abort();
+    try {
+      return await withIteration({ iteration, targetCustomerId: customerId, baggageEntries, scenarioAttributes, scenarioId, delay, errorRate }, async (iterSpan) => {
+        iterSpan.addEvent('request.enqueued');
+        iterSpan.setAttributes(syntheticAttributes());
+        let success = false;
+        try {
+          iterSpan.addEvent('request.dispatched', { 'http.url': `/dispatch?customer=${customerId}` });
+          log.info(`request dispatched (customer=${customerId})`, {
+            'scenario.target_customer_id': customerId,
+          });
+          const res = await fetch(`${hotrodUrl}/dispatch?customer=${customerId}`, {
+            headers: { baggage: baggageHeader },
+          });
+          try { await res.text(); } catch { /* ignore */ }
+          // hotrod returns 500 for invalid customer — that's still a "reachable" response
+          success = true;
+          iterSpan.addEvent('response.received', { 'http.status_code': res.status });
+          const sev = res.ok ? 'info' : 'warn';
+          log[sev](`response ${res.status}`, { 'http.status_code': res.status });
+          tracker.clearError(scenarioId);
+          if (!res.ok) tracker.incrementErrors(scenarioId);
+          return { status: res.status };
+        } catch (err) {
+          // network failure — connection refused, reset, timeout
+          tracker.incrementErrors(scenarioId);
+          throw err;
+        } finally {
+          if (success) {
+            consecutiveFailures.set(scenarioId, 0);
+          } else {
+            const next = (consecutiveFailures.get(scenarioId) || 0) + 1;
+            consecutiveFailures.set(scenarioId, next);
+            if (next >= unreachableThreshold) {
+              tracker.setError(scenarioId, 'hotrod_unreachable');
+              log.warn(`hotrod_unreachable: stopping ${scenarioId}`, {
+                'scenario.id': scenarioId,
+                'consecutive_failures': next,
+              });
+              const ctrl = activeAborts.get(scenarioId);
+              if (ctrl) ctrl.abort();
+            }
           }
         }
+      });
+    } catch (err) {
+      if (err.message.includes('Synthetic Chaos Error')) {
+        tracker.incrementErrors(scenarioId);
+        log.warn(err.message, { 'scenario.id': scenarioId });
       }
-    });
+      throw err;
+    }
   }
 
   async function runBurst(scenario, params) {
     const count = Number(params.count ?? scenario.defaults.burst?.count ?? 10);
     const concurrency = Number(params.concurrency ?? scenario.defaults.burst?.concurrency ?? 5);
+    const delay = Number(params.delay ?? scenario.defaults.burst?.delay ?? 0);
+    const errorRate = Number(params.errorRate ?? scenario.defaults.burst?.errorRate ?? 0);
 
     if (!tracker.canReserve(count)) {
       return { status: 'cap_exceeded', runId: null, reason: `would exceed in-flight cap (currently ${tracker.inFlight()}/${tracker.maxInFlight()})` };
@@ -101,7 +128,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
       const { customerId } = scenario.nextCall(i, { runSeed: runId });
       tasks.push(limit(() => {
         tracker.reserve(1);
-        return fireOne({ iteration: i, customerId, scenarioId: scenario.id, runId, mode: 'burst', clean: scenario.clean })
+        return fireOne({ iteration: i, customerId, scenarioId: scenario.id, runId, mode: 'burst', clean: scenario.clean, delay, errorRate })
           .catch(() => { /* fireOne already incremented errors; this just suppresses the rejection */ })
           .finally(() => tracker.release(1));
       }));
@@ -123,12 +150,15 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
 
   function runSustained(scenario, params) {
     const maxRps = Number(params.rps ?? scenario.defaults.sustained?.rps ?? 1);
-    const duration = params.duration ?? scenario.defaults.sustained?.duration ?? 'forever';
+    const duration = parseDuration(params.duration ?? scenario.defaults.sustained?.duration ?? 'forever');
+    const delay = Number(params.delay ?? scenario.defaults.sustained?.delay ?? 0);
+    const errorRate = Number(params.errorRate ?? scenario.defaults.sustained?.errorRate ?? 0);
+    const shouldFluctuate = params.fluctuate !== undefined ? !!params.fluctuate : fluctuate;
     // The knob is interpreted as MAX rps. With fluctuation on (default),
     // actual rps follows a 30-second cosine wave that swings ~15% → 100% of
     // max, plus ±5% noise. With fluctuation off (tests), rps is constant.
     const periodMs = 30 * 1000;
-    const getRpsAt = fluctuate
+    const getRpsAt = shouldFluctuate
       ? (elapsedMs) => {
           const phase = (elapsedMs % periodMs) / periodMs;
           // Starts at 0 (trough), peaks at half-period, back to 0 at full period
@@ -138,25 +168,28 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
           return maxRps * factor;
         }
       : () => maxRps;
-    return startSustainedLike(scenario, { rps: maxRps, duration, modeLabel: 'sustained', getRpsAt });
+    return startSustainedLike(scenario, { rps: maxRps, duration, modeLabel: 'sustained', getRpsAt, delay, errorRate });
   }
 
   function runRamp(scenario, params) {
     const baseRps = Number(params.baseRps ?? scenario.defaults.ramp?.baseRps ?? 1);
     const maxRps = Number(params.maxRps ?? scenario.defaults.ramp?.maxRps ?? 50);
     const rampDuration = Number(params.rampDuration ?? scenario.defaults.ramp?.rampDuration ?? 60); // seconds
+    const delay = Number(params.delay ?? scenario.defaults.ramp?.delay ?? 0);
+    const errorRate = Number(params.errorRate ?? scenario.defaults.ramp?.errorRate ?? 0);
+    const shouldFluctuate = params.fluctuate !== undefined ? !!params.fluctuate : fluctuate;
     const rampMs = rampDuration * 1000;
     const getRpsAt = (elapsedMs) => {
       const t = Math.min(1, elapsedMs / rampMs);
       const target = baseRps + t * (maxRps - baseRps);
       // Add ±10% jitter so the ramp doesn't look perfectly linear
-      const noise = fluctuate ? (Math.random() - 0.5) * 0.2 * target : 0;
+      const noise = shouldFluctuate ? (Math.random() - 0.5) * 0.2 * target : 0;
       return Math.max(0.1, target + noise);
     };
-    return startSustainedLike(scenario, { rps: maxRps, duration: 'forever', modeLabel: 'ramp', getRpsAt });
+    return startSustainedLike(scenario, { rps: maxRps, duration: 'forever', modeLabel: 'ramp', getRpsAt, delay, errorRate });
   }
 
-  function startSustainedLike(scenario, { rps, duration, modeLabel, getRpsAt }) {
+  function startSustainedLike(scenario, { rps, duration, modeLabel, getRpsAt, delay, errorRate }) {
     if (activeAborts.has(scenario.id)) {
       return { status: 'already_running', runId: tracker.scenarioState(scenario.id)?.runId };
     }
@@ -188,7 +221,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
       }
       tracker.reserve(1);
       const { customerId } = scenario.nextCall(iteration++, { runSeed: runId });
-      fireOne({ iteration, customerId, scenarioId: scenario.id, runId, mode: modeLabel, clean: scenario.clean })
+      fireOne({ iteration, customerId, scenarioId: scenario.id, runId, mode: modeLabel, clean: scenario.clean, delay, errorRate })
         .catch(() => { /* fireOne already incremented errors; this just suppresses the rejection */ })
         .finally(() => tracker.release(1));
       scheduleNext();

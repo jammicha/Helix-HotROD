@@ -20,8 +20,15 @@ function pickWeighted(weighted) {
 }
 
 export function syntheticAttributes() {
+  const tier = pickWeighted(TIER_WEIGHTS);
+  const isVip = tier === 'gold';
+  const orderValue = isVip
+    ? Math.floor(100 + Math.random() * 400) // VIP orders are high value ($100 - $500)
+    : Math.floor(10 + Math.random() * 90);  // regular orders are ($10 - $100)
   return {
-    'user.tier': pickWeighted(TIER_WEIGHTS),
+    'user.tier': tier,
+    'user.is_vip': isVip,
+    'order.value': orderValue,
     'geo.region': pickRandom(REGIONS),
     'session.id': ulid(),
     'device.type': pickRandom(DEVICES),

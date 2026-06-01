@@ -8,8 +8,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 
@@ -66,10 +68,14 @@ func newDatabase(tracer trace.Tracer, logger log.Factory) *database {
 
 func (d *database) Get(ctx context.Context, customerID int) (*Customer, error) {
 	d.logger.For(ctx).Info("Loading customer", zap.Int("customer_id", customerID))
+	d.logger.For(ctx).Debug(fmt.Sprintf("Initializing database session: db.system=mysql, db.name=customers for customer %d", customerID), zap.String("db.system", "mysql"), zap.String("db.name", "customers"))
 
-	ctx, span := d.tracer.Start(ctx, "SQL SELECT", trace.WithSpanKind(trace.SpanKindClient))
+	ctx, span := d.tracer.Start(ctx, "Fetch Customer Record", trace.WithSpanKind(trace.SpanKindClient))
 	span.SetAttributes(
 		otelsemconv.PeerServiceAttribute("mysql"),
+		attribute.String("db.system", "mysql"),
+		attribute.String("db.name", "customers"),
+		attribute.String("db.statement", fmt.Sprintf("SELECT * FROM customer WHERE customer_id=%d", customerID)),
 		attribute.
 			Key("sql.query").
 			String(fmt.Sprintf("SELECT * FROM customer WHERE customer_id=%d", customerID)),
@@ -83,9 +89,11 @@ func (d *database) Get(ctx context.Context, customerID int) (*Customer, error) {
 	clean := tracing.BaggageItem(ctx, "tg.clean") == "1"
 
 	if !clean && !config.MySQLMutexDisabled {
+		d.logger.For(ctx).Warn(fmt.Sprintf("Database lock contention detected: acquiring connection mutex for customer %d", customerID), zap.Int("customer_id", customerID))
 		// simulate misconfigured connection pool that only gives one connection at a time
 		d.lock.Lock(ctx)
 		defer d.lock.Unlock()
+		d.logger.For(ctx).Debug(fmt.Sprintf("Connection mutex acquired successfully for customer %d", customerID), zap.Int("customer_id", customerID))
 	}
 
 	if !clean {
@@ -94,8 +102,16 @@ func (d *database) Get(ctx context.Context, customerID int) (*Customer, error) {
 	}
 
 	if customer, ok := d.customers[customerID]; ok {
+		d.logger.For(ctx).Debug(fmt.Sprintf("Database query execution finished successfully for customer %d (%s)", customerID, customer.Name), zap.Int("customer_id", customerID))
 		return customer, nil
 	}
 
+	d.logger.For(ctx).Warn(fmt.Sprintf("Customer lookup failed: record not found in database for customer %d", customerID), zap.Int("customer_id", customerID))
+	span.RecordError(ErrCustomerNotFound,
+		trace.WithAttributes(
+			attribute.String("exception.stacktrace", string(debug.Stack())),
+		),
+	)
+	span.SetStatus(codes.Error, ErrCustomerNotFound.Error())
 	return nil, ErrCustomerNotFound
 }

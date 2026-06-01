@@ -69,10 +69,11 @@ export function mintRunId() {
  * Sets baggage entries that propagate via W3C baggage header for any
  * downstream consumer that promotes baggage to attributes.
  */
-export async function withIteration({ iteration, targetCustomerId, baggageEntries, scenarioAttributes }, fn) {
+export async function withIteration({ iteration, targetCustomerId, baggageEntries, scenarioAttributes, scenarioId, delay, errorRate }, fn) {
   // ROOT_CONTEXT has no parent span → the iteration becomes a root span
   // (and thus its own trace).
-  const iterSpan = tracer.startSpan('scenario.iteration', {
+  const spanName = scenarioId ? `scenario.${scenarioId}` : 'scenario.iteration';
+  const iterSpan = tracer.startSpan(spanName, {
     kind: SpanKind.INTERNAL,
     attributes: {
       'scenario.iteration': iteration,
@@ -91,6 +92,17 @@ export async function withIteration({ iteration, targetCustomerId, baggageEntrie
     iterCtx = propagation.setBaggage(iterCtx, baggage);
   }
   try {
+    // Inject synthetic chaos delay inside the trace
+    if (delay && Number(delay) > 0) {
+      iterSpan.addEvent('chaos.inject_delay', { 'chaos.delay_ms': Number(delay) });
+      await new Promise((resolve) => setTimeout(resolve, Number(delay)));
+    }
+    // Inject synthetic chaos error inside the trace
+    if (errorRate && Math.random() * 100 < Number(errorRate)) {
+      iterSpan.addEvent('chaos.inject_error', { 'chaos.error_rate': Number(errorRate) });
+      throw new Error(`Synthetic Chaos Error (rate: ${errorRate}%)`);
+    }
+
     const result = await context.with(iterCtx, fn, undefined, iterSpan);
     return result;
   } catch (err) {

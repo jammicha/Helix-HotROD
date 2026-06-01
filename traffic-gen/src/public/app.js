@@ -2,6 +2,11 @@
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
+// Set theme early to avoid flashing
+const savedTheme = localStorage.getItem('tg.theme');
+const systemTheme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+document.documentElement.setAttribute('data-theme', savedTheme || systemTheme);
+
 let state = { scenarios: {}, in_flight: 0, max_in_flight: 100, history: [] };
 let catalog = [];   // [{ id, name, description, mode, defaults }]
 let openDrawerFor = null;
@@ -28,6 +33,7 @@ function subscribeSSE() {
 function wireGlobalControls() {
   $('#stop-all').addEventListener('click', async () => {
     await fetch('/api/stop-all', { method: 'POST' });
+    showToast('Stopping all running load generators...', 'info');
   });
   $('#drawer-close').addEventListener('click', closeDrawer);
 
@@ -42,6 +48,24 @@ function wireGlobalControls() {
     document.body.classList.toggle('advanced', ev.target.checked);
     localStorage.setItem('tg.advanced', ev.target.checked ? '1' : '0');
   });
+
+  // Theme toggle
+  const themeBtn = $('#theme-toggle');
+  const updateThemeBtn = () => {
+    const currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
+    themeBtn.innerHTML = currentTheme === 'light' 
+      ? `<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24" style="vertical-align: middle;"><path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg>` 
+      : `<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24" style="vertical-align: middle;"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364l-.707.707M6.364 17.636l-.707.707M18.364 17.636l-.707-.707M6.364 6.364l-.707-.707M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>`;
+    themeBtn.title = currentTheme === 'light' ? 'Switch to Dark Theme' : 'Switch to Light Theme';
+  };
+  updateThemeBtn();
+  themeBtn.addEventListener('click', () => {
+    const currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
+    const newTheme = currentTheme === 'light' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', newTheme);
+    localStorage.setItem('tg.theme', newTheme);
+    updateThemeBtn();
+  });
 }
 
 function renderHeader() {
@@ -52,17 +76,83 @@ function renderHeader() {
 }
 
 function renderTable() {
-  // sort: active scenarios first (preserving catalog order within each group)
-  const sorted = [...catalog].sort((a, b) => {
-    const aActive = state.scenarios?.[a.id]?.active ? 0 : 1;
-    const bActive = state.scenarios?.[b.id]?.active ? 0 : 1;
-    return aActive - bActive;
-  });
-  const tbody = $('#scenario-rows');
-  tbody.innerHTML = '';
-  for (const s of sorted) tbody.appendChild(renderRow(s));
+  const activeScenarios = [];
+  const inactiveScenarios = [];
+  for (const s of catalog) {
+    const st = state.scenarios?.[s.id] || { active: false };
+    if (st.active) {
+      activeScenarios.push(s);
+    } else {
+      inactiveScenarios.push(s);
+    }
+  }
+
+  // Update counts
+  $('#active-count').textContent = activeScenarios.length;
+  $('#inactive-count').textContent = inactiveScenarios.length;
+
+  // Active section container logic
+  const activeContainer = $('#active-content');
+  activeContainer.innerHTML = '';
+  activeContainer.appendChild(
+    renderTableTemplate(
+      activeScenarios,
+      'No active scenarios. Toggle a sustained flow or fire a burst below to generate trace traffic.'
+    )
+  );
+
+  // Available section container logic
+  const inactiveContainer = $('#inactive-content');
+  inactiveContainer.innerHTML = '';
+  inactiveContainer.appendChild(
+    renderTableTemplate(
+      inactiveScenarios,
+      'All scenarios are currently active.'
+    )
+  );
+
   renderHeader();
 }
+
+function renderTableTemplate(scenariosList, emptyMessage) {
+  if (scenariosList.length === 0) {
+    const card = document.createElement('div');
+    card.className = 'empty-bucket-card';
+    card.innerHTML = `
+      <div class="empty-icon">
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align: middle;">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+        </svg>
+      </div>
+      <p class="empty-text">${emptyMessage}</p>
+    `;
+    return card;
+  }
+
+  const table = document.createElement('table');
+  table.className = 'scenarios-table';
+  table.innerHTML = `
+    <thead>
+      <tr>
+        <th>Scenario</th>
+        <th>Active</th>
+        <th>Mode</th>
+        <th>Knobs</th>
+        <th class="advanced-only">Run ID</th>
+        <th>Activity</th>
+        <th>Last run</th>
+        <th class="advanced-only">Last error</th>
+      </tr>
+    </thead>
+    <tbody class="scenario-rows"></tbody>
+  `;
+  const tbody = table.querySelector('.scenario-rows');
+  for (const s of scenariosList) {
+    tbody.appendChild(renderRow(s));
+  }
+  return table;
+}
+
 
 function renderRow(s) {
   const st = state.scenarios?.[s.id] || { active: false, mode: s.mode };
@@ -75,7 +165,7 @@ function renderRow(s) {
       <div class="scenario-desc">${escape(s.description)}</div>
     </td>
     <td class="cell-active"></td>
-    <td class="cell-mode">${escape(s.mode)}</td>
+    <td class="cell-mode"><span class="mode-badge mode-${s.mode}">${escape(s.mode)}</span></td>
     <td class="cell-knobs">${renderKnobsSummary(s)}</td>
     <td class="cell-runid advanced-only">${renderRunId(s.id, st)}</td>
     <td class="cell-activity">${renderActivity(st)}</td>
@@ -117,11 +207,15 @@ function renderRow(s) {
 function renderActivity(st) {
   if (!st.active) return '<span class="dim">—</span>';
   const elapsed = formatElapsed(st.started_at);
-  const parts = [];
-  if (elapsed) parts.push(`<span class="activity-elapsed">${elapsed}</span>`);
-  parts.push(`${st.sent || 0} sent`);
-  parts.push(`${st.errors || 0} errors`);
-  return `<span>${parts.join(' · ')}</span>`;
+  const sentCount = st.sent || 0;
+  const errorCount = st.errors || 0;
+
+  const elapsedBadge = elapsed ? `<span class="activity-elapsed" title="elapsed time">${elapsed}</span>` : '';
+  const sentBadge = `<span class="activity-sent" title="requests sent">${sentCount} sent</span>`;
+  const errorBadgeClass = errorCount > 0 ? 'activity-errors-active' : 'activity-errors-zero';
+  const errorBadge = `<span class="activity-errors ${errorBadgeClass}" title="errors">${errorCount} errors</span>`;
+
+  return `<div class="activity-container">${elapsedBadge}${sentBadge}${errorBadge}</div>`;
 }
 
 function formatElapsed(startedAtIso) {
@@ -142,16 +236,26 @@ function renderKnobsSummary(s) {
   const knobs = getSavedKnobs(s);
   const defaults = defaultKnobsFor(s);
   const overridden = Object.keys(knobs).some((k) => String(knobs[k]) !== String(defaults[k]));
+  const rateUnit = localStorage.getItem('tg.unit') || 'rps';
   let str;
   if (s.mode === 'burst') {
     str = `${knobs.count} × c${knobs.concurrency}`;
   } else if (s.mode === 'sustained') {
     const dur = knobs.duration === 'forever' ? '∞' : formatDuration(knobs.duration);
-    // The rps knob is now interpreted as the CEILING — actual rate fluctuates
-    // below it. The leading ≤ keeps that semantic visible in the table.
-    str = `≤${knobs.rps} rps · ${dur}`;
+    if (rateUnit === 'rpm') {
+      const rpmVal = Math.round(knobs.rps * 60 * 100) / 100;
+      str = `≤${rpmVal} rpm · ${dur}`;
+    } else {
+      str = `≤${knobs.rps} rps · ${dur}`;
+    }
   } else if (s.mode === 'ramp') {
-    str = `${knobs.baseRps}→${knobs.maxRps} rps / ${knobs.rampDuration}s`;
+    if (rateUnit === 'rpm') {
+      const baseRpm = Math.round(knobs.baseRps * 60 * 100) / 100;
+      const maxRpm = Math.round(knobs.maxRps * 60 * 100) / 100;
+      str = `${baseRpm}→${maxRpm} rpm / ${knobs.rampDuration}s`;
+    } else {
+      str = `${knobs.baseRps}→${knobs.maxRps} rps / ${knobs.rampDuration}s`;
+    }
   } else {
     str = '';
   }
@@ -185,17 +289,24 @@ async function fireBurst(id) {
   const s = catalog.find((c) => c.id === id);
   const knobs = getSavedKnobs(s);
   const result = await postJson(`/api/scenarios/${id}/run`, knobs);
-  if (result.status === 'cap_exceeded') showToast(result.reason || 'in-flight cap reached');
+  if (result.status === 'cap_exceeded') {
+    showToast(result.reason || 'Safety cap reached — burst request refused', 'error');
+  } else {
+    showToast(`Burst of ${knobs.count} fired for ${s.name}`, 'success');
+  }
 }
 
 async function startSustained(id) {
   const s = catalog.find((c) => c.id === id);
   const knobs = getSavedKnobs(s);
   await postJson(`/api/scenarios/${id}/run`, knobs);
+  showToast(`Sustained flow started for ${s.name}`, 'success');
 }
 
 async function stopScenario(id) {
+  const s = catalog.find((c) => c.id === id);
   await fetch(`/api/scenarios/${id}/stop`, { method: 'POST' });
+  showToast(`Stopped ${s.name} flow`, 'info');
 }
 
 async function postJson(url, body) {
@@ -203,12 +314,54 @@ async function postJson(url, body) {
   return res.json();
 }
 
-function showToast(msg) {
-  const el = $('#banner');
-  el.textContent = msg;
-  el.hidden = false;
-  setTimeout(() => { el.hidden = true; }, 4000);
+function showToast(msg, type = 'info') {
+  const container = $('#toast-container');
+  if (!container) return;
+
+  const toast = document.createElement('div');
+  toast.className = `toast toast-${type}`;
+  
+  // SVG Icon based on type
+  let iconSvg = '';
+  if (type === 'success') {
+    iconSvg = `<svg class="toast-svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="vertical-align: middle;"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>`;
+  } else if (type === 'error') {
+    iconSvg = `<svg class="toast-svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="vertical-align: middle;"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>`;
+  } else {
+    // info
+    iconSvg = `<svg class="toast-svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="vertical-align: middle;"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>`;
+  }
+
+  toast.innerHTML = `
+    <span class="toast-icon">${iconSvg}</span>
+    <span class="toast-message">${escape(msg)}</span>
+    <button class="toast-close" type="button">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="vertical-align: middle;"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+    </button>
+  `;
+
+  // Append toast
+  container.appendChild(toast);
+
+  // Close event listener
+  toast.querySelector('.toast-close').addEventListener('click', () => {
+    removeToast(toast);
+  });
+
+  // Auto remove after 4 seconds
+  setTimeout(() => {
+    removeToast(toast);
+  }, 4000);
 }
+
+function removeToast(toast) {
+  toast.classList.add('toast-exit');
+  // Wait for slide-out/fade animation to complete before removing from DOM
+  toast.addEventListener('animationend', () => {
+    toast.remove();
+  });
+}
+
 
 function updateUnreachableBanner() {
   const el = $('#banner');
@@ -253,16 +406,89 @@ function renderDrawerKnobs(s) {
   form.innerHTML = '';
   const fields = getSavedKnobs(s);
   const defaults = defaultKnobsFor(s);
+  
+  // Rate Unit setup (RPS vs RPM)
+  const rateUnit = localStorage.getItem('tg.unit') || 'rps';
+  if (s.mode === 'sustained' || s.mode === 'ramp') {
+    const unitLabel = document.createElement('label');
+    unitLabel.className = 'knob-rate-unit';
+    unitLabel.innerHTML = `
+      <span>Rate Unit</span>
+      <div class="unit-toggle-group">
+        <button type="button" class="unit-btn ${rateUnit === 'rps' ? 'active' : ''}" data-unit="rps">RPS</button>
+        <button type="button" class="unit-btn ${rateUnit === 'rpm' ? 'active' : ''}" data-unit="rpm">RPM</button>
+      </div>
+    `;
+    form.appendChild(unitLabel);
+
+    unitLabel.querySelectorAll('.unit-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const newUnit = btn.dataset.unit;
+        localStorage.setItem('tg.unit', newUnit);
+        renderDrawerKnobs(s);
+        renderTable(); // Update the main table unit labels immediately
+      });
+    });
+  }
+
   for (const [k, v] of Object.entries(fields)) {
     const label = document.createElement('label');
     const isOverride = String(v) !== String(defaults[k]);
     const isDuration = k === 'duration';
-    const displayValue = isDuration ? formatDuration(v) : String(v);
+    const isRateField = k === 'rps' || k === 'baseRps' || k === 'maxRps';
+
+    // Format display values and field labels based on selected Rate Unit
+    let displayValue = isDuration ? formatDuration(v) : String(v);
+    if (isRateField && rateUnit === 'rpm' && typeof v === 'number') {
+      displayValue = String(Math.round(v * 60 * 100) / 100);
+    }
+
+    let fieldDisplayName = k;
+    if (k === 'rps') {
+      fieldDisplayName = 'Request Rate';
+    } else if (k === 'baseRps') {
+      fieldDisplayName = 'Base Request Rate';
+    } else if (k === 'maxRps') {
+      fieldDisplayName = 'Max Request Rate';
+    } else if (k === 'duration') {
+      fieldDisplayName = 'Duration';
+    } else if (k === 'rampDuration') {
+      fieldDisplayName = 'Ramp Duration';
+    } else if (k === 'count') {
+      fieldDisplayName = 'Request Count';
+    } else if (k === 'concurrency') {
+      fieldDisplayName = 'Concurrency';
+    } else if (k === 'delay') {
+      fieldDisplayName = 'Synthetic Latency';
+    } else if (k === 'errorRate') {
+      fieldDisplayName = 'Error Rate';
+    } else if (k === 'fluctuate') {
+      fieldDisplayName = 'Fluctuate Throughput';
+    }
+
+    if (isRateField) {
+      fieldDisplayName = `${fieldDisplayName} (${rateUnit.toUpperCase()})`;
+    }
+
     const placeholder = isDuration ? 'forever, 30s, 5m, 1h' : '';
-    label.innerHTML = `
-      <span>${escape(k)}${isOverride ? ' <span class="knob-modified" title="customized">●</span>' : ''}</span>
-      <input name="${escape(k)}" value="${escape(displayValue)}" placeholder="${escape(placeholder)}" autocomplete="off">
-    `;
+    if (k === 'fluctuate') {
+      label.innerHTML = `
+        <span>${escape(fieldDisplayName)}${isOverride ? ' <span class="knob-modified" title="customized">●</span>' : ''}</span>
+        <div class="knob-switch-wrapper">
+          <input type="checkbox" name="${escape(k)}" ${v ? 'checked' : ''} class="knob-switch-input">
+          <span class="knob-switch-status"></span>
+          <span class="knob-switch">
+            <span class="slider"></span>
+          </span>
+        </div>
+      `;
+    } else {
+      label.innerHTML = `
+        <span>${escape(fieldDisplayName)}${isOverride ? ' <span class="knob-modified" title="customized">●</span>' : ''}</span>
+        <input name="${escape(k)}" value="${escape(displayValue)}" placeholder="${escape(placeholder)}" autocomplete="off">
+      `;
+    }
+
     form.appendChild(label);
     const input = label.querySelector('input');
     if (isDuration) {
@@ -271,12 +497,29 @@ function renderDrawerKnobs(s) {
       hint.className = 'knob-hint';
       hint.textContent = '"forever" or a value like 30s / 5m / 1h';
       label.appendChild(hint);
+    } else if (k === 'delay') {
+      const hint = document.createElement('span');
+      hint.className = 'knob-hint';
+      hint.textContent = 'inject synthetic latency (milliseconds)';
+      label.appendChild(hint);
+    } else if (k === 'errorRate') {
+      const hint = document.createElement('span');
+      hint.className = 'knob-hint';
+      hint.textContent = 'inject synthetic failure rate (0 - 100%)';
+      label.appendChild(hint);
+    } else if (k === 'fluctuate') {
+      const hint = document.createElement('span');
+      hint.className = 'knob-hint';
+      hint.textContent = 'fluctuate throughput dynamically to simulate realistic waves';
+      label.appendChild(hint);
     }
     // Auto-save on change AND on blur
     const save = () => {
-      const raw = input.value;
       let parsed;
-      if (isDuration) {
+      if (k === 'fluctuate') {
+        parsed = input.checked;
+      } else if (isDuration) {
+        const raw = input.value;
         parsed = parseDuration(raw);
         if (parsed === null) {
           // Invalid — flash red, restore prior value
@@ -285,15 +528,33 @@ function renderDrawerKnobs(s) {
           return;
         }
       } else {
+        const raw = input.value;
         const num = Number(raw);
         parsed = (raw === '' || isNaN(num)) ? raw : num;
       }
-      saveKnob(s.id, k, parsed);
-      if (isDuration) input.value = formatDuration(parsed); // normalize display
+
+      // Convert back to RPS if rateUnit is RPM
+      let finalVal = parsed;
+      if (isRateField && rateUnit === 'rpm' && typeof parsed === 'number') {
+        finalVal = parsed / 60;
+      }
+
+      saveKnob(s.id, k, finalVal);
+      
+      if (k === 'fluctuate') {
+        // no value to set
+      } else if (isDuration) {
+        input.value = formatDuration(parsed);
+      } else if (isRateField && rateUnit === 'rpm' && typeof parsed === 'number') {
+        input.value = String(parsed); // keep RPM display value
+      } else {
+        input.value = String(parsed);
+      }
+
       flashSavedIndicator(input);
       // Re-render the modified dot in the drawer
       const marker = label.querySelector('.knob-modified');
-      const nowOverride = String(parsed) !== String(defaults[k]);
+      const nowOverride = String(finalVal) !== String(defaults[k]);
       if (nowOverride && !marker) {
         label.querySelector('span').insertAdjacentHTML('beforeend', ' <span class="knob-modified" title="customized">●</span>');
       } else if (!nowOverride && marker) {
@@ -317,16 +578,22 @@ function renderDrawerKnobs(s) {
       resetKnobs(s.id);
       renderDrawerKnobs(s);
       renderTable();
+      showToast(`Reset knobs to defaults for ${s.name}`, 'info');
     });
     form.appendChild(reset);
   }
 }
 
 function defaultKnobsFor(s) {
-  if (s.mode === 'burst') return { count: s.defaults.burst?.count ?? 10, concurrency: s.defaults.burst?.concurrency ?? 5 };
-  if (s.mode === 'sustained') return { rps: s.defaults.sustained?.rps ?? 1, duration: s.defaults.sustained?.duration ?? 'forever' };
-  if (s.mode === 'ramp') return { baseRps: s.defaults.ramp?.baseRps ?? 1, maxRps: s.defaults.ramp?.maxRps ?? 50, rampDuration: s.defaults.ramp?.rampDuration ?? 60 };
-  return {};
+  const modeDefaults = s.defaults?.[s.mode] || {};
+  const base = {
+    delay: modeDefaults.delay ?? 0,
+    errorRate: modeDefaults.errorRate ?? 0
+  };
+  if (s.mode === 'burst') return { ...base, count: s.defaults.burst?.count ?? 10, concurrency: s.defaults.burst?.concurrency ?? 5 };
+  if (s.mode === 'sustained') return { ...base, rps: s.defaults.sustained?.rps ?? 1, duration: s.defaults.sustained?.duration ?? 'forever', fluctuate: true };
+  if (s.mode === 'ramp') return { ...base, baseRps: s.defaults.ramp?.baseRps ?? 1, maxRps: s.defaults.ramp?.maxRps ?? 50, rampDuration: s.defaults.ramp?.rampDuration ?? 60, fluctuate: true };
+  return base;
 }
 
 function getSavedKnobs(s) {

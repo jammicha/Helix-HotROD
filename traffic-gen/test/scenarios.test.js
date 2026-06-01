@@ -100,11 +100,11 @@ describe('nextCall — customer-id strategy', () => {
 
 describe('defaults', () => {
   test('baseline has sustained defaults', () => {
-    expect(getScenario('baseline').defaults.sustained).toEqual({ rps: 2, duration: 'forever' });
+    expect(getScenario('baseline').defaults.sustained).toEqual({ rps: 2, duration: 'forever', delay: 0, errorRate: 0 });
   });
 
   test('black_friday burst defaults: high concurrency, single customer', () => {
-    expect(getScenario('black_friday').defaults.burst).toEqual({ count: 10, concurrency: 10 });
+    expect(getScenario('black_friday').defaults.burst).toEqual({ count: 10, concurrency: 10, delay: 0, errorRate: 0 });
   });
 
   test('route_saturation burst defaults: high concurrency, count >= 30', () => {

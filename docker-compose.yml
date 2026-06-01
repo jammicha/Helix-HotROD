@@ -63,6 +63,7 @@ services:
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
       - OTEL_SERVICE_NAME=traffic-generator
       - MAX_IN_FLIGHT=100
+      - LOG_LEVEL=error
     volumes:
       - ./traffic-gen/src:/app/src:ro
     networks:
