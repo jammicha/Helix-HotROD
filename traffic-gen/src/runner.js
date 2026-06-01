@@ -26,7 +26,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
   const activeAborts = new Map(); // scenarioId -> AbortController
   const consecutiveFailures = new Map(); // scenarioId -> count
 
-  async function fireOne({ iteration, customerId, scenarioId, runId, mode, clean, delay, errorRate }) {
+  async function fireOne({ iteration, customerId, scenarioId, runId, mode, clean, fastCustomer, cascade, delay, errorRate }) {
     tracker.incrementSent(scenarioId);
     const baggageEntries = {
       'scenario.id': scenarioId,
@@ -36,6 +36,10 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
     // `tg.clean=1` tells the patched hotrod to skip its synthetic delays
     // and the 1-in-5 Redis flake. Only `baseline` sets clean=true.
     if (clean) baggageEntries['tg.clean'] = '1';
+    // route-saturation keeps customer lookups fast so the route pool saturates;
+    // flash-sale-meltdown fails the customer DB so the error cascades upstream.
+    if (fastCustomer) baggageEntries['tg.fast_customer'] = '1';
+    if (cascade) baggageEntries['tg.cascade'] = '1';
     if (delay) baggageEntries['chaos.delay'] = String(delay);
     if (errorRate) baggageEntries['chaos.error_rate'] = String(errorRate);
     // Each iteration becomes its own root trace, carrying scenario context
@@ -128,7 +132,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
       const { customerId } = scenario.nextCall(i, { runSeed: runId });
       tasks.push(limit(() => {
         tracker.reserve(1);
-        return fireOne({ iteration: i, customerId, scenarioId: scenario.id, runId, mode: 'burst', clean: scenario.clean, delay, errorRate })
+        return fireOne({ iteration: i, customerId, scenarioId: scenario.id, runId, mode: 'burst', clean: scenario.clean, fastCustomer: scenario.fastCustomer, cascade: scenario.cascade, delay, errorRate })
           .catch(() => { /* fireOne already incremented errors; this just suppresses the rejection */ })
           .finally(() => tracker.release(1));
       }));
@@ -221,7 +225,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
       }
       tracker.reserve(1);
       const { customerId } = scenario.nextCall(iteration++, { runSeed: runId });
-      fireOne({ iteration, customerId, scenarioId: scenario.id, runId, mode: modeLabel, clean: scenario.clean, delay, errorRate })
+      fireOne({ iteration, customerId, scenarioId: scenario.id, runId, mode: modeLabel, clean: scenario.clean, fastCustomer: scenario.fastCustomer, cascade: scenario.cascade, delay, errorRate })
         .catch(() => { /* fireOne already incremented errors; this just suppresses the rejection */ })
         .finally(() => tracker.release(1));
       scheduleNext();

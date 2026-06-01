@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
@@ -47,36 +48,35 @@ func (tm *TracedServeMux) Handle(pattern string, handler http.Handler) {
 		spanName = "Calculate Trip ETA"
 	}
 
+	// On the dispatch entry point, tag the span with the scenario id + a one-line
+	// "finding" (the demo punchline — what this trace reveals), so a presenter or
+	// the viewer's attribute search can land on it directly.
+	inner := traceResponseHandler(handler)
+	if strings.HasSuffix(pattern, "/dispatch") {
+		inner = demoAnnotate(inner)
+	}
+
 	middleware := otelhttp.NewHandler(
-		traceResponseHandler(handler),
+		inner,
 		spanName,
 		otelhttp.WithTracerProvider(tm.tracer),
 		otelhttp.WithSpanNameFormatter(func(operation string, r *http.Request) string {
 			if strings.HasSuffix(r.URL.Path, "/dispatch") {
-				baggageHeader := r.Header.Get("baggage")
-				if baggageHeader != "" {
-					parts := strings.Split(baggageHeader, ",")
-					for _, part := range parts {
-						kv := strings.Split(strings.TrimSpace(part), "=")
-						if len(kv) == 2 && kv[0] == "scenario.id" {
-							switch kv[1] {
-							case "baseline":
-								return "Standard Dispatch"
-							case "error_storm":
-								return "Bulk Load Validation"
-							case "flaky_downstream":
-								return "Flaky Storage Sync"
-							case "black_friday":
-								return "High-Concurrency Booking"
-							case "route_saturation":
-								return "Saturation Pool Simulation"
-							case "mixed_load":
-								return "Mixed Load Dispatch"
-							case "cascading_failure":
-								return "Ramped Load Test"
-							}
-						}
-					}
+				switch scenarioIDFromBaggage(r) {
+				case "baseline":
+					return "Normal Operations"
+				case "error_storm":
+					return "Unregistered Rider Surge"
+				case "flaky_downstream":
+					return "Flaky Driver-Location Service"
+				case "black_friday":
+					return "Corporate Fleet Surge"
+				case "route_saturation":
+					return "Rush-Hour Routing Overload"
+				case "mixed_load":
+					return "Production Traffic"
+				case "cascading_failure":
+					return "Flash-Sale Meltdown"
 				}
 				return "Request Ride"
 			}
@@ -104,5 +104,59 @@ func traceResponseHandler(handler http.Handler) http.Handler {
 		prop.Inject(r.Context(), propagation.MapCarrier(carrier))
 		w.Header().Add("traceresponse", carrier["traceparent"])
 		handler.ServeHTTP(w, r)
+	})
+}
+
+// scenarioIDFromBaggage extracts the traffic-generator's scenario.id from the
+// inbound W3C baggage header, or "" if absent.
+func scenarioIDFromBaggage(r *http.Request) string {
+	baggageHeader := r.Header.Get("baggage")
+	if baggageHeader == "" {
+		return ""
+	}
+	for _, part := range strings.Split(baggageHeader, ",") {
+		kv := strings.Split(strings.TrimSpace(part), "=")
+		if len(kv) == 2 && kv[0] == "scenario.id" {
+			return kv[1]
+		}
+	}
+	return ""
+}
+
+// demoFindingFor returns the one-line "what this trace reveals" punchline for a
+// scenario, surfaced as the demo.finding span attribute on the dispatch entry.
+func demoFindingFor(scenarioID string) string {
+	switch scenarioID {
+	case "baseline":
+		return "Healthy baseline — clean, fast trace with no anomalies."
+	case "error_storm":
+		return "Failed customer lookups (500) — invalid/unknown accounts; drill into the failing operation."
+	case "flaky_downstream":
+		return "Handled retries — the driver-location cache flakes but recovers, so the request still succeeds."
+	case "black_friday":
+		return "Lock contention — concurrent lookups serialize on the customer record; see the 'Acquire customer-table lock' wait."
+	case "route_saturation":
+		return "Route worker-pool saturation — the per-driver route fan-out queues for a limited pool."
+	case "mixed_load":
+		return "Mixed production traffic — a realistic blend of healthy, failed, and slow requests."
+	case "cascading_failure":
+		return "Cascading failure — a customer-database outage propagates up to the dispatch entry point."
+	}
+	return ""
+}
+
+// demoAnnotate tags the active (dispatch entry) span with scenario.id and the
+// demo.finding punchline, keyed off the traffic-generator's baggage, so each
+// scenario's takeaway is queryable in the data itself.
+func demoAnnotate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if scenarioID := scenarioIDFromBaggage(r); scenarioID != "" {
+			span := trace.SpanFromContext(r.Context())
+			span.SetAttributes(attribute.String("scenario.id", scenarioID))
+			if finding := demoFindingFor(scenarioID); finding != "" {
+				span.SetAttributes(attribute.String("demo.finding", finding))
+			}
+		}
+		next.ServeHTTP(w, r)
 	})
 }

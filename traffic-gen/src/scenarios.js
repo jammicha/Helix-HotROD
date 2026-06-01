@@ -18,8 +18,8 @@ function pinnedCustomerId(runSeed) {
 export const scenarios = {
   baseline: {
     id: 'baseline',
-    name: 'baseline',
-    description: 'Steady, fully healthy traffic — sets tg.clean baggage so hotrod skips its synthetic delay + flake',
+    name: 'Normal Operations',
+    description: 'Steady, fully healthy traffic — the calm baseline every other scenario contrasts against (sets tg.clean so hotrod skips its synthetic delay + flake)',
     mode: 'sustained',
     // `clean: true` instructs the runner to set OTel baggage `tg.clean=1`,
     // which the patched hotrod reads to skip its 300ms MySQL delay,
@@ -32,8 +32,8 @@ export const scenarios = {
 
   error_storm: {
     id: 'error_storm',
-    name: 'error-storm',
-    description: 'Unknown customer IDs → 500s',
+    name: 'Unregistered Rider Surge',
+    description: 'A wave of ride requests for closed/unknown accounts — customer lookups 500 and the trace points straight at the failing operation',
     mode: 'sustained',
     defaults: { sustained: { rps: 5, duration: 'forever', delay: 0, errorRate: 0 } },
     nextCall: () => ({ customerId: pickRandom(INVALID_CUSTOMER_IDS) }),
@@ -41,8 +41,8 @@ export const scenarios = {
 
   flaky_downstream: {
     id: 'flaky_downstream',
-    name: 'flaky-downstream',
-    description: 'Surfaces Redis 1-in-5 timeout via sustained load',
+    name: 'Flaky Driver-Location Service',
+    description: 'The driver-location cache times out ~1-in-5 and retries — requests still succeed, so the trace shows handled errors rather than a failed trace',
     mode: 'sustained',
     defaults: { sustained: { rps: 3, duration: 'forever', delay: 0, errorRate: 0 } },
     nextCall: () => ({ customerId: pickRandom(VALID_CUSTOMER_IDS) }),
@@ -50,8 +50,8 @@ export const scenarios = {
 
   black_friday: {
     id: 'black_friday',
-    name: 'black-friday',
-    description: 'MySQL mutex queueing on one customer',
+    name: 'Corporate Fleet Surge',
+    description: 'One corporate account books many rides at once — concurrent lookups serialize on its customer-record lock, and the trace shows the queue wait',
     mode: 'burst',
     defaults: { burst: { count: 10, concurrency: 10, delay: 0, errorRate: 0 } },
     nextCall: (_iter, opts = {}) => ({ customerId: pinnedCustomerId(opts.runSeed) }),
@@ -59,17 +59,20 @@ export const scenarios = {
 
   route_saturation: {
     id: 'route_saturation',
-    name: 'route-saturation',
-    description: 'Starves the route worker pool',
+    name: 'Rush-Hour Routing Overload',
+    description: 'A demand spike floods the routing engine — customer lookups are kept fast (tg.fast_customer) so the route worker pool is the visible bottleneck',
     mode: 'burst',
+    // Skip the upstream customer mutex so concurrency reaches the route fan-out
+    // pool and *it* becomes the bottleneck (otherwise the customer lock dominates).
+    fastCustomer: true,
     defaults: { burst: { count: 30, concurrency: 30, delay: 0, errorRate: 0 } },
     nextCall: () => ({ customerId: pickRandom(VALID_CUSTOMER_IDS) }),
   },
 
   mixed_load: {
     id: 'mixed_load',
-    name: 'mixed-load',
-    description: 'Ambient demo traffic, 85/10/5',
+    name: 'Production Traffic',
+    description: 'A typical production day — ~85% healthy, ~10% failed lookups, the rest slow',
     mode: 'sustained',
     defaults: { sustained: { rps: 5, duration: 'forever', delay: 0, errorRate: 0 } },
     nextCall: () => {
@@ -82,9 +85,12 @@ export const scenarios = {
 
   cascading_failure: {
     id: 'cascading_failure',
-    name: 'cascading-failure',
-    description: 'Ramps 1 → 50 over 60s',
+    name: 'Flash-Sale Meltdown',
+    description: 'A flash-sale ramp (1→50 rps) overwhelms the customer database until it fails — the outage cascades up to every dispatch',
     mode: 'ramp',
+    // Simulate the customer DB falling over under the spike: every lookup fails
+    // and the error propagates customer -> frontend dispatch (a visible cascade).
+    cascade: true,
     defaults: { ramp: { baseRps: 1, maxRps: 50, rampDuration: 60, delay: 0, errorRate: 0 } },
     nextCall: () => ({ customerId: pickRandom(VALID_CUSTOMER_IDS) }),
   },

@@ -82,23 +82,48 @@ func (d *database) Get(ctx context.Context, customerID int) (*Customer, error) {
 	)
 	defer span.End()
 
-	// LOCAL PATCH (jaeger-hotrod): when the inbound request carries baggage
-	// `tg.clean=1` (set by the traffic-generator's "baseline" scenario), skip
+	// LOCAL PATCH (jaeger-hotrod): `tg.clean=1` (the "baseline" scenario) skips
 	// the artificial mutex + delay so the trace shows hotrod's clean state.
-	// All other scenarios omit the baggage and get the default behavior.
+	// `tg.fast_customer=1` (the route-saturation scenario) also skips them —
+	// keeping customer lookups fast so the downstream *route worker pool* is the
+	// visible bottleneck, instead of this mutex dominating upstream.
 	clean := tracing.BaggageItem(ctx, "tg.clean") == "1"
+	fastCustomer := tracing.BaggageItem(ctx, "tg.fast_customer") == "1"
+	skipCustomerWork := clean || fastCustomer
 
-	if !clean && !config.MySQLMutexDisabled {
+	if !skipCustomerWork && !config.MySQLMutexDisabled {
 		d.logger.For(ctx).Warn(fmt.Sprintf("Database lock contention detected: acquiring connection mutex for customer %d", customerID), zap.Int("customer_id", customerID))
-		// simulate misconfigured connection pool that only gives one connection at a time
-		d.lock.Lock(ctx)
+		// Simulate a misconfigured connection pool that hands out one connection
+		// at a time. Wrap the acquire in its own span so the queue *wait* is
+		// visible as a distinct bar in the waterfall (the mutex records
+		// mutex.wait_ms / mutex.contended on it) instead of being folded
+		// invisibly into "Fetch Customer Record".
+		lockCtx, lockSpan := d.tracer.Start(ctx, "Acquire customer-table lock", trace.WithSpanKind(trace.SpanKindInternal))
+		d.lock.Lock(lockCtx)
+		lockSpan.End()
 		defer d.lock.Unlock()
 		d.logger.For(ctx).Debug(fmt.Sprintf("Connection mutex acquired successfully for customer %d", customerID), zap.Int("customer_id", customerID))
 	}
 
-	if !clean {
+	if !skipCustomerWork {
 		// simulate RPC delay
 		delay.Sleep(config.MySQLGetDelay, config.MySQLGetDelayStdDev)
+	}
+
+	// LOCAL PATCH (jaeger-hotrod): the "Flash-Sale Meltdown" scenario sets
+	// `tg.cascade=1` — simulate the customer database falling over under the
+	// demand spike, so EVERY lookup (even valid IDs) fails here and the error
+	// cascades up: Fetch Customer Record -> Lookup Customer Profile -> frontend
+	// dispatch. Demonstrates a failure originating downstream and propagating to
+	// the entry span.
+	if tracing.BaggageItem(ctx, "tg.cascade") == "1" {
+		err := errors.New("customer database unavailable")
+		d.logger.For(ctx).Error(fmt.Sprintf("Customer database outage while loading customer %d", customerID), zap.Int("customer_id", customerID), zap.Error(err))
+		span.RecordError(err, trace.WithAttributes(
+			attribute.String("exception.stacktrace", string(debug.Stack())),
+		))
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
 	}
 
 	if customer, ok := d.customers[customerID]; ok {
