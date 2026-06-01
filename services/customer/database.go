@@ -91,6 +91,20 @@ func (d *database) Get(ctx context.Context, customerID int) (*Customer, error) {
 	fastCustomer := tracing.BaggageItem(ctx, "tg.fast_customer") == "1"
 	skipCustomerWork := clean || fastCustomer
 
+	// LOCAL PATCH (jaeger-hotrod): the "Flash-Sale Meltdown" scenario sets
+	// `tg.cascade=1` — simulate the customer database being DOWN, so every lookup
+	// fails FAST here (before acquiring the connection / mutex) and the error
+	// cascades up: Fetch Customer Record -> Lookup Customer Profile -> dispatch.
+	if tracing.BaggageItem(ctx, "tg.cascade") == "1" {
+		err := errors.New("customer database unavailable")
+		d.logger.For(ctx).Error(fmt.Sprintf("Customer database outage while loading customer %d", customerID), zap.Int("customer_id", customerID), zap.Error(err))
+		span.RecordError(err, trace.WithAttributes(
+			attribute.String("exception.stacktrace", string(debug.Stack())),
+		))
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+
 	if !skipCustomerWork && !config.MySQLMutexDisabled {
 		d.logger.For(ctx).Warn(fmt.Sprintf("Database lock contention detected: acquiring connection mutex for customer %d", customerID), zap.Int("customer_id", customerID))
 		// Simulate a misconfigured connection pool that hands out one connection
@@ -108,22 +122,6 @@ func (d *database) Get(ctx context.Context, customerID int) (*Customer, error) {
 	if !skipCustomerWork {
 		// simulate RPC delay
 		delay.Sleep(config.MySQLGetDelay, config.MySQLGetDelayStdDev)
-	}
-
-	// LOCAL PATCH (jaeger-hotrod): the "Flash-Sale Meltdown" scenario sets
-	// `tg.cascade=1` — simulate the customer database falling over under the
-	// demand spike, so EVERY lookup (even valid IDs) fails here and the error
-	// cascades up: Fetch Customer Record -> Lookup Customer Profile -> frontend
-	// dispatch. Demonstrates a failure originating downstream and propagating to
-	// the entry span.
-	if tracing.BaggageItem(ctx, "tg.cascade") == "1" {
-		err := errors.New("customer database unavailable")
-		d.logger.For(ctx).Error(fmt.Sprintf("Customer database outage while loading customer %d", customerID), zap.Int("customer_id", customerID), zap.Error(err))
-		span.RecordError(err, trace.WithAttributes(
-			attribute.String("exception.stacktrace", string(debug.Stack())),
-		))
-		span.SetStatus(codes.Error, err.Error())
-		return nil, err
 	}
 
 	if customer, ok := d.customers[customerID]; ok {

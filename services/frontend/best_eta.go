@@ -29,6 +29,7 @@ type bestETA struct {
 	driver   driver.Interface
 	route    route.Interface
 	pool     *pool.Pool
+	tracer   trace.Tracer
 	logger   log.Factory
 }
 
@@ -56,6 +57,7 @@ func newBestETA(tracer trace.TracerProvider, logger log.Factory, options ConfigO
 			options.RouteHostPort,
 		),
 		pool:   pool.New(config.RouteWorkerPoolSize),
+		tracer: tracer.Tracer("hotrod-frontend"),
 		logger: logger,
 	}
 }
@@ -136,8 +138,13 @@ func (eta *bestETA) getRoutes(ctx context.Context, cust *customer.Customer, driv
 	for _, dd := range drivers {
 		wg.Add(1)
 		drv := dd // capture loop var
+		// LOCAL PATCH (jaeger-hotrod): span the time this task waits for a free
+		// worker in the route pool, so route-pool saturation is a visible bar in
+		// the waterfall instead of an invisible gap in the dispatch span.
+		_, waitSpan := eta.tracer.Start(ctx, "Queue for route worker", trace.WithSpanKind(trace.SpanKindInternal))
 		// Use worker pool to (potentially) execute requests in parallel
 		eta.pool.Execute(func() {
+			waitSpan.End() // a worker picked up the task — the queue wait is over
 			route, err := eta.route.FindRoute(ctx, drv.Location, cust.Location)
 			routesLock.Lock()
 			results = append(results, routeResult{
