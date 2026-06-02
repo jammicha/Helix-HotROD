@@ -15,7 +15,7 @@ import { ulid } from 'ulid';
 
 const SERVICE_NAME = process.env.OTEL_SERVICE_NAME || 'traffic-generator';
 const SERVICE_VERSION = '0.1.0';
-const SERVICE_NAMESPACE = process.env.OTEL_SERVICE_NAMESPACE || 'jaeger-hotrod';
+const SERVICE_NAMESPACE = process.env.OTEL_SERVICE_NAMESPACE || 'hotrod';
 const DEPLOYMENT_ENV = process.env.OTEL_DEPLOYMENT_ENVIRONMENT || 'local';
 
 function buildResource() {
