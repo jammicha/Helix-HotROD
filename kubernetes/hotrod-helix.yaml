@@ -1,0 +1,157 @@
+# HotROD → otel-collector → helix-gateway, for smoke-testing the Helix OTel
+# gateway in Kubernetes. Mirrors the docker-compose topology (app → collector →
+# helix-gateway) using only public images, so no build/kind-load is needed.
+#
+# Apply into the SAME namespace as helix-gateway (default, where you installed
+# the chart):
+#   kubectl apply -f kubernetes/hotrod-helix.yaml
+#
+# Tear down:
+#   kubectl delete -f kubernetes/hotrod-helix.yaml
+---
+# Minimal app-side collector: receive OTLP from HotROD, batch, forward to the
+# Helix gateway Service. (Swap in your full otel-collector-config.yaml here if
+# you want the enrich/filter/spanmetrics processing too.)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hotrod-collector-config
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc: { endpoint: 0.0.0.0:4317 }
+          http: { endpoint: 0.0.0.0:4318 }
+    processors:
+      batch: {}
+      resource:
+        attributes:
+          - { key: deployment.environment, value: k8s-demo, action: upsert }
+    exporters:
+      # Named + addressed to match the wizard's Step 3 "Option A" snippet exactly.
+      otlphttp/helix_gateway:
+        endpoint: http://helix-gateway.default.svc.cluster.local:4318
+        tls: { insecure: true }
+    service:
+      pipelines:
+        traces:  { receivers: [otlp], processors: [resource, batch], exporters: [otlphttp/helix_gateway] }
+        metrics: { receivers: [otlp], processors: [resource, batch], exporters: [otlphttp/helix_gateway] }
+        logs:    { receivers: [otlp], processors: [resource, batch], exporters: [otlphttp/helix_gateway] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hotrod-collector
+  labels: { app: hotrod-collector }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hotrod-collector } }
+  template:
+    metadata: { labels: { app: hotrod-collector } }
+    spec:
+      containers:
+        - name: collector
+          image: otel/opentelemetry-collector-contrib:0.119.0
+          args: ["--config=/etc/otelcol/config.yaml"]
+          ports:
+            - { containerPort: 4317 }
+            - { containerPort: 4318 }
+          volumeMounts:
+            - { name: config, mountPath: /etc/otelcol/config.yaml, subPath: config.yaml }
+      volumes:
+        - name: config
+          configMap: { name: hotrod-collector-config }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hotrod-collector
+spec:
+  selector: { app: hotrod-collector }
+  ports:
+    - { name: otlp-grpc, port: 4317, targetPort: 4317 }
+    - { name: otlp-http, port: 4318, targetPort: 4318 }
+---
+# The instrumented app. service.namespace=hotrod makes it land as its own OTel
+# Namespace in Helix (rolling up to your Business Service).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hotrod
+  labels: { app: hotrod }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hotrod } }
+  template:
+    metadata: { labels: { app: hotrod } }
+    spec:
+      containers:
+        - name: hotrod
+          # Patched hotrod (honors the traffic-generator's tg.clean baggage, so
+          # the baseline / "Normal Operations" scenario skips the upstream
+          # 1-in-5 Redis flake + synthetic delays). Built from Dockerfile.hotrod
+          # and pushed to GHCR; see PATCHES.md. IfNotPresent lets docker-desktop
+          # use the locally-built copy, so GHCR visibility can stay private here.
+          # The stock jaegertracing/example-hotrod:latest ignores tg.clean and
+          # flakes Redis on every scenario, including the healthy baseline.
+          image: ghcr.io/jammicha/hotrod:latest
+          imagePullPolicy: IfNotPresent
+          args: ["all"]
+          ports:
+            - { containerPort: 8080 }
+          env:
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://hotrod-collector:4318" }
+            - { name: OTEL_SERVICE_NAME, value: "hotrod" }
+            - { name: OTEL_RESOURCE_ATTRIBUTES, value: "service.namespace=hotrod,deployment.environment=k8s-demo" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hotrod
+spec:
+  selector: { app: hotrod }
+  ports:
+    - { name: http, port: 8080, targetPort: 8080 }
+---
+# Traffic generator — your hotrod/traffic-gen image, with its web UI on :8080.
+# Drives HotROD and sends its own traces through the collector to the gateway.
+# The image must be pullable by the cluster, so push it to GHCR (public) first:
+#   docker tag hotrod-traffic-gen:latest ghcr.io/jammicha/hotrod-traffic-gen:latest
+#   docker push ghcr.io/jammicha/hotrod-traffic-gen:latest   # then make the package Public
+# View the UI:  kubectl port-forward svc/hotrod-traffic 8086:8080  →  http://localhost:8086
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hotrod-traffic
+  labels: { app: hotrod-traffic }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hotrod-traffic } }
+  template:
+    metadata: { labels: { app: hotrod-traffic } }
+    spec:
+      containers:
+        - name: traffic
+          image: ghcr.io/jammicha/hotrod-traffic-gen:latest
+          ports:
+            - { containerPort: 8080 }
+          env:
+            - { name: HOTROD_URL, value: "http://hotrod:8080" }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://hotrod-collector:4318" }
+            - { name: OTEL_SERVICE_NAME, value: "traffic-generator" }
+            - { name: MAX_IN_FLIGHT, value: "100" }
+            - { name: LOG_LEVEL, value: "error" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hotrod-traffic
+spec:
+  # LoadBalancer → Docker Desktop binds it to localhost, so the UI is always at
+  # http://localhost:8086 with no port-forward. Free host port 8086 first if your
+  # docker-compose traffic-gen is still using it (otherwise the LB can't bind).
+  type: LoadBalancer
+  selector: { app: hotrod-traffic }
+  ports:
+    - { name: http, port: 8086, targetPort: 8080 }

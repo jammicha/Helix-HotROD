@@ -49,7 +49,7 @@ func (r *Redis) FindDriverIDs(ctx context.Context, location string) []string {
 	)
 	defer span.End()
 
-	// LOCAL PATCH (jaeger-hotrod): skip artificial RPC delay when baggage
+	// LOCAL PATCH (hotrod): skip artificial RPC delay when baggage
 	// `tg.clean=1` is set (traffic-generator baseline scenario).
 	if tracing.BaggageItem(ctx, "tg.clean") != "1" {
 		// simulate RPC delay
@@ -77,7 +77,7 @@ func (r *Redis) GetDriver(ctx context.Context, driverID string) (Driver, error) 
 
 	r.logger.For(ctx).Debug(fmt.Sprintf("Fetching driver profile from cache for driver %s", driverID), zap.String("driver_id", driverID))
 
-	// LOCAL PATCH (jaeger-hotrod): skip artificial delay AND the 1-in-5
+	// LOCAL PATCH (hotrod): skip artificial delay AND the 1-in-5
 	// timeout flake when baggage `tg.clean=1` is set (baseline scenario).
 	if tracing.BaggageItem(ctx, "tg.clean") != "1" {
 		// simulate RPC delay

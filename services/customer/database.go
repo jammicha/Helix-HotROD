@@ -82,7 +82,7 @@ func (d *database) Get(ctx context.Context, customerID int) (*Customer, error) {
 	)
 	defer span.End()
 
-	// LOCAL PATCH (jaeger-hotrod): `tg.clean=1` (the "baseline" scenario) skips
+	// LOCAL PATCH (hotrod): `tg.clean=1` (the "baseline" scenario) skips
 	// the artificial mutex + delay so the trace shows hotrod's clean state.
 	// `tg.fast_customer=1` (the route-saturation scenario) also skips them —
 	// keeping customer lookups fast so the downstream *route worker pool* is the
@@ -91,7 +91,7 @@ func (d *database) Get(ctx context.Context, customerID int) (*Customer, error) {
 	fastCustomer := tracing.BaggageItem(ctx, "tg.fast_customer") == "1"
 	skipCustomerWork := clean || fastCustomer
 
-	// LOCAL PATCH (jaeger-hotrod): the "Flash-Sale Meltdown" scenario sets
+	// LOCAL PATCH (hotrod): the "Flash-Sale Meltdown" scenario sets
 	// `tg.cascade=1` — simulate the customer database being DOWN, so every lookup
 	// fails FAST here (before acquiring the connection / mutex) and the error
 	// cascades up: Fetch Customer Record -> Lookup Customer Profile -> dispatch.

@@ -25,7 +25,7 @@ curl -sS -X POST -H 'content-type: application/json' -d '{}' \
   http://localhost:8086/api/scenarios/baseline/run > /dev/null
 sleep 5
 curl -sS -X POST http://localhost:8086/api/scenarios/baseline/stop > /dev/null
-docker logs jaeger-hotrod-otel-collector-1 --tail 5 | grep -i 'helix_sidecar' && echo "helix forward OK"
+docker logs hotrod-otel-collector-1 --tail 5 | grep -i 'helix_sidecar' && echo "helix forward OK"
 ```
 
 If anything's red, fix it BEFORE joining the call. `docker compose up -d --build` resolves most things; check `docker logs` per service if not.
@@ -37,7 +37,7 @@ If anything's red, fix it BEFORE joining the call. `docker compose up -d --build
 | 1 | http://localhost:8086 | Traffic generator UI (the "knob board") |
 | 2 | http://localhost:16686 | Jaeger UI — show local trace store |
 | 3 | Helix AIOps tenant URL | The destination — make sure you're logged in |
-| 4 | (optional) Terminal tailing `docker logs -f jaeger-hotrod-otel-collector-1` | Proof-of-life for the OTel pipeline |
+| 4 | (optional) Terminal tailing `docker logs -f hotrod-otel-collector-1` | Proof-of-life for the OTel pipeline |
 
 ### 3. Pre-warm
 
@@ -206,7 +206,7 @@ For the next 60 seconds, narrate live:
 
 **"Helix AIOps isn't showing the data"**
 - Pivot to Jaeger for the demo, narrate the "imagine this in AIOps" version
-- After call, troubleshoot the helix-gateway connection (`docker logs jaeger-hotrod-otel-collector-1 | grep helix`)
+- After call, troubleshoot the helix-gateway connection (`docker logs hotrod-otel-collector-1 | grep helix`)
 - Most common cause: tunnel URL expired; refresh in Configurator
 
 **"The cascading_failure scenario isn't cascading enough"**

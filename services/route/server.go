@@ -108,7 +108,7 @@ func computeRoute(ctx context.Context, pickup, dropoff string) *Route {
 		updateCalcStats(ctx, time.Since(start))
 	}()
 
-	// LOCAL PATCH (jaeger-hotrod): skip artificial calc delay when baggage
+	// LOCAL PATCH (hotrod): skip artificial calc delay when baggage
 	// `tg.clean=1` is set (baseline scenario from traffic-generator).
 	if tracing.BaggageItem(ctx, "tg.clean") != "1" {
 		// Simulate expensive calculation

@@ -4,6 +4,10 @@
 # To run a specific version of Jaeger, use environment variable, e.g.:
 #     JAEGER_VERSION=2.0.0 HOTROD_VERSION=1.63.0 docker compose up
 
+# Pin the Compose project name so containers are hotrod-* regardless of the
+# directory name (otherwise Compose derives it from the folder basename).
+name: hotrod
+
 services:
   jaeger:
     image: ${REGISTRY:-}jaegertracing/jaeger:${JAEGER_VERSION:-latest}

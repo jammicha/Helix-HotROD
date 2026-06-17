@@ -25,7 +25,7 @@ No other scenario sets it.
 
 ## Search for "LOCAL PATCH"
 
-All patched locations are tagged with a `// LOCAL PATCH (jaeger-hotrod):` comment.
+All patched locations are tagged with a `// LOCAL PATCH (hotrod):` comment.
 To audit the diff vs upstream:
 
 ```bash

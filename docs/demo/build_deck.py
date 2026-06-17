@@ -472,7 +472,7 @@ add_text(
     size=38, bold=True, color=INK,
 )
 add_text(
-    s, "Book a pilot workshop today at: sales@helix-aiops.io  •  jaeger-hotrod documentation",
+    s, "Book a pilot workshop today at: sales@helix-aiops.io  •  hotrod documentation",
     Inches(0.7), Inches(3.6), Inches(12), Inches(0.8),
     size=16, color=SUBTLE,
 )

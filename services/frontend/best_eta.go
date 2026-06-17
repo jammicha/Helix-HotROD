@@ -138,7 +138,7 @@ func (eta *bestETA) getRoutes(ctx context.Context, cust *customer.Customer, driv
 	for _, dd := range drivers {
 		wg.Add(1)
 		drv := dd // capture loop var
-		// LOCAL PATCH (jaeger-hotrod): span the time this task waits for a free
+		// LOCAL PATCH (hotrod): span the time this task waits for a free
 		// worker in the route pool, so route-pool saturation is a visible bar in
 		// the waterfall instead of an invisible gap in the dispatch span.
 		_, waitSpan := eta.tracer.Start(ctx, "Queue for route worker", trace.WithSpanKind(trace.SpanKindInternal))
