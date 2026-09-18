@@ -6,16 +6,16 @@
 
 # Pin the Compose project name so containers are hotrod-* regardless of the
 # directory name (otherwise Compose derives it from the folder basename).
-name: hotrod
+name: helix-hotrod
 
 services:
   jaeger:
     image: ${REGISTRY:-}jaegertracing/jaeger:${JAEGER_VERSION:-latest}
     ports:
-      - "16686:16686"
-      - "16697:16687"
-      - "4327:4317"
-      - "4328:4318"
+      - "16680:16686"
+      - "16690:16687"
+      - "4321:4317"
+      - "4322:4318"
     environment:
       - LOG_LEVEL=debug
     networks:
@@ -23,12 +23,13 @@ services:
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:${OTELCOL_VERSION:-latest}
-    command: ["--config=/etc/otelcol/config.yaml"]
+    command: ["--config=/etc/otelcol/config.yaml", "--config=/etc/otelcol/helix-config.yaml"]
     volumes:
       - ./otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
+      - ./otel-collector-helix-config.yaml:/etc/otelcol/helix-config.yaml:ro
     ports:
-      - "4337:4317"
-      - "4338:4318"
+      - "4331:4317"
+      - "4332:4318"
     networks:
       - jaeger-example
     depends_on:
@@ -48,9 +49,9 @@ services:
         JAEGER_REF: ${JAEGER_REF:-main}
     # image: ${REGISTRY:-}jaegertracing/example-hotrod:${HOTROD_VERSION:-latest}
     ports:
-      - "8085:8080"
-      - "8088:8083"
-    command: ["all"]
+      - "8081:8080"
+      - "8082:8083"
+    command: ["all", "-j", "http://localhost:16680"]
     environment:
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
     networks:
@@ -61,13 +62,14 @@ services:
   traffic-gen:
     build: ./traffic-gen
     ports:
-      - "8086:8080"
+      - "8089:8080"
     environment:
       - HOTROD_URL=http://hotrod:8080
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
       - OTEL_SERVICE_NAME=traffic-generator
       - MAX_IN_FLIGHT=100
       - LOG_LEVEL=error
+      - JAEGER_UI=http://localhost:16680
     volumes:
       - ./traffic-gen/src:/app/src:ro
     networks:

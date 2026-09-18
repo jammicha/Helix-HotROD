@@ -10,8 +10,17 @@ document.documentElement.setAttribute('data-theme', savedTheme || systemTheme);
 let state = { scenarios: {}, in_flight: 0, max_in_flight: 100, history: [] };
 let catalog = [];   // [{ id, name, description, mode, defaults }]
 let openDrawerFor = null;
+let jaegerUi = 'http://localhost:16686';
 
 async function bootstrap() {
+  try {
+    const config = await fetch('/api/config').then((r) => r.json());
+    jaegerUi = config.jaegerUi;
+    const jaegerLink = $('#jaeger-link');
+    if (jaegerLink) jaegerLink.href = jaegerUi;
+  } catch (e) {
+    console.error('Failed to load config', e);
+  }
   catalog = await fetch('/api/scenarios').then((r) => r.json());
   renderTable();
   subscribeSSE();
@@ -164,7 +173,7 @@ function renderRow(s) {
       <div class="scenario-name"><a href="${jaegerUrl(s.id)}" target="_blank" rel="noopener" data-stop>${escape(s.name)}</a></div>
       <div class="scenario-desc">${escape(s.description)}</div>
     </td>
-    <td class="cell-active"></td>
+    <td class="cell-active"><div class="cell-active-container"></div></td>
     <td class="cell-mode"><span class="mode-badge mode-${s.mode}">${escape(s.mode)}</span></td>
     <td class="cell-knobs">${renderKnobsSummary(s)}</td>
     <td class="cell-runid advanced-only">${renderRunId(s.id, st)}</td>
@@ -173,7 +182,7 @@ function renderRow(s) {
     <td class="cell-last-error advanced-only ${st.last_error ? 'has-error' : 'no-error'}">${escape(st.last_error || '—')}</td>
   `;
   // active cell
-  const cellActive = tr.querySelector('.cell-active');
+  const cellActive = tr.querySelector('.cell-active .cell-active-container');
   if (s.mode === 'burst') {
     const btn = document.createElement('button');
     btn.className = 'fire-btn';
@@ -384,7 +393,7 @@ function escape(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;','
 
 function jaegerUrl(scenarioId) {
   const tags = encodeURIComponent(JSON.stringify({ 'scenario.id': scenarioId }));
-  return `http://localhost:16686/search?service=traffic-generator&tags=${tags}&lookback=1h`;
+  return `${jaegerUi}/search?service=traffic-generator&tags=${tags}&lookback=1h`;
 }
 
 // Drawer

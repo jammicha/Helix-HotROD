@@ -28,18 +28,6 @@ processors:
         - 'attributes["http.target"] == "/metrics"'
         - 'resource.attributes["service.name"] == "traffic-generator" and status.code != 2'
 
-  # Keep the load generator's own spans out of the BMC Helix export entirely
-  # (Jaeger still sees them). Without this, traffic-generator ERROR spans pass
-  # filter/drop_health and surface as a CI in the customer's CI Topology — one
-  # per container incarnation (host.name = container id), so every recreate adds
-  # another. Filtering at the export path is the durable fix; the /otel-data
-  # INTERNAL_SERVICES list is viewer-only and never stopped this.
-  filter/no_traffic_gen_to_helix:
-    error_mode: ignore
-    traces:
-      span:
-        - 'resource.attributes["service.name"] == "traffic-generator"'
-
 exporters:
   otlp/jaeger:
     endpoint: jaeger:4317
@@ -47,17 +35,6 @@ exporters:
       insecure: true
   debug:
     verbosity: basic
-  otlphttp/helix_sidecar:
-    endpoint: http://helix-gateway:4318
-    tls:
-      insecure: true
-    sending_queue:
-      enabled: true
-      num_consumers: 100
-      queue_size: 10000
- 
-
-  
 
 connectors:
   spanmetrics:
@@ -76,18 +53,13 @@ service:
       receivers: [otlp]
       processors: [filter/drop_health, transform/enrich, batch]
       exporters: [otlp/jaeger, debug, spanmetrics]
-    # Helix gets everything EXCEPT the load generator's own service.
-    traces/helix:
-      receivers: [otlp]
-      processors: [filter/drop_health, filter/no_traffic_gen_to_helix, transform/enrich, batch]
-      exporters: [otlphttp/helix_sidecar]
 
     metrics:
       receivers: [otlp, spanmetrics]
       processors: [batch]
-      exporters: [otlp/jaeger, debug, otlphttp/helix_sidecar]
+      exporters: [debug]
 
     logs:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlp/jaeger, debug, otlphttp/helix_sidecar]
+      exporters: [debug]

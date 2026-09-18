@@ -2,3 +2,4 @@ node_modules/
 .superpowers/
 .DS_Store
 /jaeger-src/
+otel-collector-helix-config.yaml

@@ -40,7 +40,7 @@ After deployment completes, use port-forwarding:
 kubectl port-forward svc/jaeger-query 16686:16686
 
 # HotROD application
-kubectl port-forward svc/jaeger-hotrod 8080:80
+kubectl port-forward svc/hotrod 8080:8080
 
 # Prometheus (optional)
 kubectl port-forward svc/prometheus 9090:9090

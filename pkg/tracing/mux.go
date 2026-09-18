@@ -145,13 +145,22 @@ func demoFindingFor(scenarioID string) string {
 	return ""
 }
 
-// demoAnnotate tags the active (dispatch entry) span with scenario.id and the
-// demo.finding punchline, keyed off the traffic-generator's baggage, so each
-// scenario's takeaway is queryable in the data itself.
+// demoAnnotate tags the active (dispatch entry) span with customer.id, scenario.id
+// and the demo.finding punchline, keyed off the request + the traffic-generator's
+// baggage, so each scenario's takeaway — and the target customer — is queryable in
+// the data itself.
 func demoAnnotate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		span := trace.SpanFromContext(r.Context())
+		// Tag the dispatch entry span with the customer id from the request so the
+		// viewer's attribute search can filter/group traces by customer. The
+		// traffic-generator's scenario.target_customer_id lives only on its own
+		// spans, which filter/no_traffic_gen_to_helix keeps out of the Helix export,
+		// so we surface the same value on a hotrod span that Helix does receive.
+		if customerID := r.URL.Query().Get("customer"); customerID != "" {
+			span.SetAttributes(attribute.String("customer.id", customerID))
+		}
 		if scenarioID := scenarioIDFromBaggage(r); scenarioID != "" {
-			span := trace.SpanFromContext(r.Context())
 			span.SetAttributes(attribute.String("scenario.id", scenarioID))
 			if finding := demoFindingFor(scenarioID); finding != "" {
 				span.SetAttributes(attribute.String("demo.finding", finding))

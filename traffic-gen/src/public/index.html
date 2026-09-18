@@ -8,17 +8,19 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&family=Source+Code+Pro:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
-  <link rel="stylesheet" href="/style.css?v=2.0.1">
+  <link rel="stylesheet" href="/style.css?v=2.0.3">
 </head>
 <body>
   <header class="app-header">
-    <div class="title">Hotrod Traffic Generator</div>
-    <div class="meta">
-      <span id="in-flight" class="in-flight">0 / 100 in flight</span>
-      <a id="jaeger-link" href="http://localhost:16686" target="_blank" rel="noopener">Jaeger →</a>
-      <label class="advanced-toggle"><input type="checkbox" id="advanced"> Advanced</label>
-      <button id="theme-toggle" class="theme-toggle" type="button" title="Toggle Theme" aria-label="Toggle Theme">🌙</button>
-      <button id="stop-all" type="button" class="danger">Stop all</button>
+    <div class="header-container">
+      <div class="title">Hotrod Traffic Generator</div>
+      <div class="meta">
+        <span id="in-flight" class="in-flight">0 / 100 in flight</span>
+        <a id="jaeger-link" href="http://localhost:16686" target="_blank" rel="noopener">Jaeger →</a>
+        <label class="advanced-toggle"><input type="checkbox" id="advanced"> Advanced</label>
+        <button id="theme-toggle" class="theme-toggle" type="button" title="Toggle Theme" aria-label="Toggle Theme">🌙</button>
+        <button id="stop-all" type="button" class="danger">Stop all</button>
+      </div>
     </div>
   </header>
 
@@ -64,6 +66,6 @@
 
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="/app.js?v=2.0.1" type="module"></script>
+  <script src="/app.js?v=2.0.4" type="module"></script>
 </body>
 </html>

@@ -170,12 +170,23 @@ body {
 }
 
 .app-header {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 10px 24px;
   background: var(--bg-header);
   border-bottom: 1px solid var(--border-color);
   position: sticky; top: 0; z-index: 10;
   transition: all 0.2s ease;
+  padding: 10px 24px;
+}
+.header-container {
+  display: flex; justify-content: space-between; align-items: center;
+  max-width: 1300px;
+  margin: 0 auto;
+  width: 100%;
+}
+.header-container button,
+.header-container input,
+.header-container label {
+  width: auto !important;
+  margin: 0 !important;
 }
 .app-header .title {
   font-weight: 700; font-size: 18px;
@@ -283,7 +294,7 @@ button.danger:hover {
   box-shadow: 0 0 14px rgba(239, 68, 68, 0.15);
 }
 
-main { padding: 12px 24px; max-width: 1300px; margin: 0 auto; }
+main { padding: 24px 24px; max-width: 1300px; margin: 0 auto; }
 
 table {
   width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px;
@@ -314,11 +325,13 @@ tbody tr.active td::before {
 .scenario-name a:hover { color: var(--link-hover); }
 .scenario-desc { color: var(--text-secondary); font-size: 12px; margin-top: 4px; font-weight: 400; line-height: 1.45; transition: color 0.3s ease; }
 
-.cell-active { display: flex; align-items: center; gap: 12px; min-width: 100px; }
+.cell-active { min-width: 100px; }
+.cell-active-container { display: flex; align-items: center; gap: 12px; }
 
 .toggle {
   width: 42px; height: 22px; background: var(--toggle-bg); border-radius: 12px; position: relative;
   cursor: pointer; transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1); border: 1px solid var(--toggle-border); padding: 0;
+  margin: 0 !important;
 }
 .toggle::after {
   content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
@@ -346,6 +359,7 @@ tbody tr.active td::before {
   background: var(--primary); color: #fff; border-radius: var(--border-radius); cursor: pointer;
   font-weight: 600; transition: all 0.2s ease;
   box-shadow: 0 4px 12px var(--primary-glow);
+  width: auto !important; margin: 0 !important;
 }
 .fire-btn:hover {
   background: var(--primary-hover);

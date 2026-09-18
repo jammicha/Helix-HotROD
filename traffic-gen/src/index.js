@@ -26,6 +26,8 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
 
+app.get('/api/config', (_req, res) => res.json({ jaegerUi: JAEGER_UI }));
+
 app.get('/api/status', (req, res) => sse.addClient(req, res));
 
 app.get('/api/scenarios', (_req, res) => {

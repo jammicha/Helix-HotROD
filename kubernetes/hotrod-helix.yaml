@@ -119,7 +119,7 @@ spec:
 # The image must be pullable by the cluster, so push it to GHCR (public) first:
 #   docker tag hotrod-traffic-gen:latest ghcr.io/jammicha/hotrod-traffic-gen:latest
 #   docker push ghcr.io/jammicha/hotrod-traffic-gen:latest   # then make the package Public
-# View the UI:  kubectl port-forward svc/hotrod-traffic 8086:8080  →  http://localhost:8086
+# View the UI:  kubectl port-forward svc/hotrod-traffic 8089:8080  →  http://localhost:8089
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -149,9 +149,9 @@ metadata:
   name: hotrod-traffic
 spec:
   # LoadBalancer → Docker Desktop binds it to localhost, so the UI is always at
-  # http://localhost:8086 with no port-forward. Free host port 8086 first if your
+  # http://localhost:8089 with no port-forward. Free host port 8089 first if your
   # docker-compose traffic-gen is still using it (otherwise the LB can't bind).
   type: LoadBalancer
   selector: { app: hotrod-traffic }
   ports:
-    - { name: http, port: 8086, targetPort: 8080 }
+    - { name: http, port: 8089, targetPort: 8080 }

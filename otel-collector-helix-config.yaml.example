@@ -1,0 +1,50 @@
+processors:
+  filter/no_traffic_gen_to_helix:
+    error_mode: ignore
+    traces:
+      span:
+        - 'resource.attributes["service.name"] == "traffic-generator"'
+
+exporters:
+  otlphttp/bmchelix:
+    endpoint: https://<YOUR_HELIX_TENANT_1>.onbmc.com # ENTER_YOUR_HELIX_ENDPOINT_HERE
+    headers:
+      X-Source: HotRod
+      X-Api-Key: <YOUR_API_KEY_HERE> # ENTER_YOUR_API_KEY_HERE
+    sending_queue:
+      enabled: true
+      num_consumers: 2
+      queue_size: 1000
+
+  otlphttp/bmchelix2:
+    endpoint: https://<YOUR_HELIX_TENANT_2>.onbmc.com # ENTER_YOUR_HELIX_ENDPOINT_HERE
+    headers:
+      X-Source: helix-hotrod # ENTER_YOUR_X_SOURCE_HERE
+      X-Api-Key: <YOUR_API_KEY_HERE> # ENTER_YOUR_API_KEY_HERE
+    sending_queue:
+      enabled: true
+      num_consumers: 100
+      queue_size: 10000
+
+  otlphttp/bmchelix3:
+    endpoint: https://<YOUR_HELIX_TENANT_3>.onbmc.com # ENTER_YOUR_HELIX_ENDPOINT_HERE
+    headers:
+      X-Source: helix-hotrod # ENTER_YOUR_X_SOURCE_HERE
+      X-Api-Key: <YOUR_API_KEY_HERE> # ENTER_YOUR_API_KEY_HERE
+    sending_queue:
+      enabled: true
+      num_consumers: 100
+      queue_size: 10000
+
+service:
+  pipelines:
+    traces/helix:
+      receivers: [otlp]
+      processors: [filter/drop_health, filter/no_traffic_gen_to_helix, transform/enrich, batch]
+      exporters: [debug, otlphttp/bmchelix, otlphttp/bmchelix2, otlphttp/bmchelix3]
+
+    metrics:
+      exporters: [debug, otlphttp/bmchelix, otlphttp/bmchelix2, otlphttp/bmchelix3]
+
+    logs:
+      exporters: [debug, otlphttp/bmchelix, otlphttp/bmchelix2, otlphttp/bmchelix3]
