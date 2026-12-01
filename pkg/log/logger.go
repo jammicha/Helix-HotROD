@@ -5,6 +5,9 @@
 package log
 
 import (
+	"context"
+
+	otellog "go.opentelemetry.io/otel/log"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -21,41 +24,41 @@ type Logger interface {
 
 // wrapper delegates all calls to the underlying zap.Logger
 type wrapper struct {
-	logger      *zap.Logger
-	serviceName string
+	logger   *zap.Logger
+	provider otellog.LoggerProvider
 }
 
 // Debug logs a debug msg with fields
 func (l wrapper) Debug(msg string, fields ...zapcore.Field) {
 	l.logger.Debug(msg, fields...)
-	exportLogRecord("debug", msg, "", "", l.serviceName, logFieldsToOTelAttrs(fields))
+	exportLogRecord(context.Background(), l.provider, "debug", msg, logFieldsToOTelAttrs(fields))
 }
 
 // Info logs an info msg with fields
 func (l wrapper) Info(msg string, fields ...zapcore.Field) {
 	l.logger.Info(msg, fields...)
-	exportLogRecord("info", msg, "", "", l.serviceName, logFieldsToOTelAttrs(fields))
+	exportLogRecord(context.Background(), l.provider, "info", msg, logFieldsToOTelAttrs(fields))
 }
 
 // Warn logs a warn msg with fields
 func (l wrapper) Warn(msg string, fields ...zapcore.Field) {
 	l.logger.Warn(msg, fields...)
-	exportLogRecord("warn", msg, "", "", l.serviceName, logFieldsToOTelAttrs(fields))
+	exportLogRecord(context.Background(), l.provider, "warn", msg, logFieldsToOTelAttrs(fields))
 }
 
 // Error logs an error msg with fields
 func (l wrapper) Error(msg string, fields ...zapcore.Field) {
 	l.logger.Error(msg, fields...)
-	exportLogRecord("error", msg, "", "", l.serviceName, logFieldsToOTelAttrs(fields))
+	exportLogRecord(context.Background(), l.provider, "error", msg, logFieldsToOTelAttrs(fields))
 }
 
 // Fatal logs a fatal error msg with fields
 func (l wrapper) Fatal(msg string, fields ...zapcore.Field) {
 	l.logger.Fatal(msg, fields...)
-	exportLogRecord("fatal", msg, "", "", l.serviceName, logFieldsToOTelAttrs(fields))
+	exportLogRecord(context.Background(), l.provider, "fatal", msg, logFieldsToOTelAttrs(fields))
 }
 
 // With creates a child logger, and optionally adds some context fields to that logger.
 func (l wrapper) With(fields ...zapcore.Field) Logger {
-	return wrapper{logger: l.logger.With(fields...), serviceName: l.serviceName}
+	return wrapper{logger: l.logger.With(fields...), provider: l.provider}
 }

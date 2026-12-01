@@ -26,13 +26,16 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
   const activeAborts = new Map(); // scenarioId -> AbortController
   const consecutiveFailures = new Map(); // scenarioId -> count
 
-  async function fireOne({ iteration, customerId, scenarioId, runId, mode, clean, fastCustomer, cascade, delay, errorRate }) {
+  async function fireOne({ iteration, customerId, scenarioId, runId, mode, clean, fastCustomer, cascade, delay, errorRate, extraBaggage }) {
     tracker.incrementSent(scenarioId);
     const baggageEntries = {
       'scenario.id': scenarioId,
       'scenario.run_id': runId,
       'scenario.mode': mode,
     };
+    // Per-iteration fault flags returned by scenario.nextCall(). These let a
+    // scenario mix several failure modes within a single run.
+    if (extraBaggage) Object.assign(baggageEntries, extraBaggage);
     // `tg.clean=1` tells the patched hotrod to skip its synthetic delays
     // and the 1-in-5 Redis flake. Only `baseline` sets clean=true.
     if (clean) baggageEntries['tg.clean'] = '1';
@@ -107,11 +110,18 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
     }
   }
 
+  // A per-run override (the UI's global "Clean mode") wins over the
+  // scenario's baked-in flag, so operators can A/B clean vs. faulty traffic.
+  function resolveClean(scenario, params) {
+    return params.clean !== undefined ? Boolean(params.clean) : Boolean(scenario.clean);
+  }
+
   async function runBurst(scenario, params) {
     const count = Number(params.count ?? scenario.defaults.burst?.count ?? 10);
     const concurrency = Number(params.concurrency ?? scenario.defaults.burst?.concurrency ?? 5);
     const delay = Number(params.delay ?? scenario.defaults.burst?.delay ?? 0);
     const errorRate = Number(params.errorRate ?? scenario.defaults.burst?.errorRate ?? 0);
+    const clean = resolveClean(scenario, params);
 
     if (!tracker.canReserve(count)) {
       return { status: 'cap_exceeded', runId: null, reason: `would exceed in-flight cap (currently ${tracker.inFlight()}/${tracker.maxInFlight()})` };
@@ -119,7 +129,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
 
     const runId = mintRunId();
     const startedAt = new Date().toISOString();
-    tracker.markStart(scenario.id, { runId, mode: 'burst' });
+    tracker.markStart(scenario.id, { runId, mode: 'burst', clean });
     log.info(`scenario.${scenario.id} started`, {
       'scenario.id': scenario.id,
       'scenario.run_id': runId,
@@ -129,10 +139,10 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
     const limit = pLimit(concurrency);
     const tasks = [];
     for (let i = 0; i < count; i++) {
-      const { customerId } = scenario.nextCall(i, { runSeed: runId });
+      const { customerId, baggage } = scenario.nextCall(i, { runSeed: runId });
       tasks.push(limit(() => {
         tracker.reserve(1);
-        return fireOne({ iteration: i, customerId, scenarioId: scenario.id, runId, mode: 'burst', clean: scenario.clean, fastCustomer: scenario.fastCustomer, cascade: scenario.cascade, delay, errorRate })
+        return fireOne({ iteration: i, customerId, scenarioId: scenario.id, runId, mode: 'burst', clean, fastCustomer: scenario.fastCustomer, cascade: scenario.cascade, delay, errorRate, extraBaggage: baggage })
           .catch(() => { /* fireOne already incremented errors; this just suppresses the rejection */ })
           .finally(() => tracker.release(1));
       }));
@@ -172,7 +182,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
           return maxRps * factor;
         }
       : () => maxRps;
-    return startSustainedLike(scenario, { rps: maxRps, duration, modeLabel: 'sustained', getRpsAt, delay, errorRate });
+    return startSustainedLike(scenario, { rps: maxRps, duration, modeLabel: 'sustained', getRpsAt, delay, errorRate, clean: resolveClean(scenario, params) });
   }
 
   function runRamp(scenario, params) {
@@ -190,10 +200,10 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
       const noise = shouldFluctuate ? (Math.random() - 0.5) * 0.2 * target : 0;
       return Math.max(0.1, target + noise);
     };
-    return startSustainedLike(scenario, { rps: maxRps, duration: 'forever', modeLabel: 'ramp', getRpsAt, delay, errorRate });
+    return startSustainedLike(scenario, { rps: maxRps, duration: 'forever', modeLabel: 'ramp', getRpsAt, delay, errorRate, clean: resolveClean(scenario, params) });
   }
 
-  function startSustainedLike(scenario, { rps, duration, modeLabel, getRpsAt, delay, errorRate }) {
+  function startSustainedLike(scenario, { rps, duration, modeLabel, getRpsAt, delay, errorRate, clean }) {
     if (activeAborts.has(scenario.id)) {
       return { status: 'already_running', runId: tracker.scenarioState(scenario.id)?.runId };
     }
@@ -201,7 +211,7 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
     const startedAt = new Date().toISOString();
     const ctrl = new AbortController();
     activeAborts.set(scenario.id, ctrl);
-    tracker.markStart(scenario.id, { runId, mode: modeLabel });
+    tracker.markStart(scenario.id, { runId, mode: modeLabel, clean });
     log.info(`scenario.${scenario.id} started`, {
       'scenario.id': scenario.id,
       'scenario.run_id': runId,
@@ -224,8 +234,8 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
         return scheduleNext();
       }
       tracker.reserve(1);
-      const { customerId } = scenario.nextCall(iteration++, { runSeed: runId });
-      fireOne({ iteration, customerId, scenarioId: scenario.id, runId, mode: modeLabel, clean: scenario.clean, fastCustomer: scenario.fastCustomer, cascade: scenario.cascade, delay, errorRate })
+      const { customerId, baggage } = scenario.nextCall(iteration++, { runSeed: runId });
+      fireOne({ iteration, customerId, scenarioId: scenario.id, runId, mode: modeLabel, clean, fastCustomer: scenario.fastCustomer, cascade: scenario.cascade, delay, errorRate, extraBaggage: baggage })
         .catch(() => { /* fireOne already incremented errors; this just suppresses the rejection */ })
         .finally(() => tracker.release(1));
       scheduleNext();

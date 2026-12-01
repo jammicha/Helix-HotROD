@@ -9,22 +9,55 @@ document.documentElement.setAttribute('data-theme', savedTheme || systemTheme);
 
 let state = { scenarios: {}, in_flight: 0, max_in_flight: 100, history: [] };
 let catalog = [];   // [{ id, name, description, mode, defaults }]
+let exportersList = []; // [{ id, name, endpoint, host, source, tenant_id, key_preview, configured, enabled, signals }]
+let exporterProbes = {}; // { [id]: { ok, status, latency_ms, error, checking } }
 let openDrawerFor = null;
+let editingExporterId = null;
 let jaegerUi = 'http://localhost:16686';
+let metricsUi = '';
 
 async function bootstrap() {
   try {
     const config = await fetch('/api/config').then((r) => r.json());
     jaegerUi = config.jaegerUi;
+    metricsUi = config.metricsUi;
     const jaegerLink = $('#jaeger-link');
     if (jaegerLink) jaegerLink.href = jaegerUi;
+    const metricsLink = $('#metrics-link');
+    if (metricsLink && metricsUi) {
+      metricsLink.href = metricsUi;
+      metricsLink.hidden = false;
+    }
   } catch (e) {
     console.error('Failed to load config', e);
   }
   catalog = await fetch('/api/scenarios').then((r) => r.json());
   renderTable();
+  await loadExporters();
   subscribeSSE();
   wireGlobalControls();
+  refreshSignalHealth();
+  setInterval(refreshSignalHealth, 10000);
+}
+
+// Reflects whether the OTLP collector is actually accepting telemetry, so an
+// operator can tell "traces are missing" from "nothing is being exported".
+async function refreshSignalHealth() {
+  const el = $('#collector-status');
+  if (!el) return;
+  try {
+    const { collector } = await fetch('/api/health/signals').then((r) => r.json());
+    const ok = Boolean(collector?.ok);
+    el.classList.toggle('ok', ok);
+    el.classList.toggle('down', !ok);
+    el.title = ok
+      ? `OTLP collector reachable at ${collector.endpoint} (${collector.latency_ms} ms)`
+      : `OTLP collector unreachable at ${collector.endpoint}${collector?.error ? ` (${collector.error})` : ''}`;
+  } catch {
+    el.classList.remove('ok');
+    el.classList.add('down');
+    el.title = 'Could not check collector health';
+  }
 }
 
 function subscribeSSE() {
@@ -45,6 +78,57 @@ function wireGlobalControls() {
     showToast('Stopping all running load generators...', 'info');
   });
   $('#drawer-close').addEventListener('click', closeDrawer);
+  const probeAllBtn = $('#probe-all-exporters');
+  if (probeAllBtn) {
+    probeAllBtn.addEventListener('click', () => runExporterProbe());
+  }
+  const newExpBtn = $('#new-exporter-btn');
+  if (newExpBtn) {
+    newExpBtn.addEventListener('click', () => openExporterDrawer(null));
+  }
+  const expDrawerClose = $('#exporter-drawer-close');
+  if (expDrawerClose) {
+    expDrawerClose.addEventListener('click', closeExporterDrawer);
+  }
+  const expKeyToggle = $('#exp-apikey-toggle');
+  if (expKeyToggle) {
+    expKeyToggle.addEventListener('click', () => {
+      const inp = $('#exp-apikey');
+      if (!inp) return;
+      const isPw = inp.type === 'password';
+      inp.type = isPw ? 'text' : 'password';
+      expKeyToggle.textContent = isPw ? 'Hide' : 'Show';
+    });
+  }
+  const expForm = $('#exporter-form');
+  if (expForm) {
+    expForm.addEventListener('submit', handleSaveExporterForm);
+  }
+  const expDeleteBtn = $('#exp-delete-btn');
+  if (expDeleteBtn) {
+    expDeleteBtn.addEventListener('click', handleDeleteExporter);
+  }
+
+  // Global Clean mode — sends tg.clean=1 on every new run regardless of the
+  // scenario's own default, so clean and faulty traffic can be compared.
+  const cleanBox = $('#clean-mode');
+  if (cleanBox) {
+    const applyClean = (on) => {
+      cleanBox.checked = on;
+      document.body.classList.toggle('clean-mode', on);
+    };
+    applyClean(localStorage.getItem('tg.clean') === '1');
+    cleanBox.addEventListener('change', (ev) => {
+      applyClean(ev.target.checked);
+      localStorage.setItem('tg.clean', ev.target.checked ? '1' : '0');
+      showToast(
+        ev.target.checked
+          ? 'Clean mode ON — new runs send tg.clean=1 baggage'
+          : 'Clean mode OFF — scenarios use their own fault profile',
+        'info'
+      );
+    });
+  }
 
   // Advanced toggle — adds body.advanced to reveal hidden columns
   const advancedBox = $('#advanced');
@@ -170,17 +254,24 @@ function renderRow(s) {
   if (st.active) tr.classList.add('active');
   tr.innerHTML = `
     <td class="cell-name">
-      <div class="scenario-name"><a href="${jaegerUrl(s.id)}" target="_blank" rel="noopener" data-stop>${escape(s.name)}</a></div>
+      <div class="scenario-name"><a href="${jaegerUrl(s.id, st.active ? st.run_id : undefined)}" target="_blank" rel="noopener" data-stop>${escape(s.name)}</a></div>
       <div class="scenario-desc">${escape(s.description)}</div>
     </td>
     <td class="cell-active"><div class="cell-active-container"></div></td>
-    <td class="cell-mode"><span class="mode-badge mode-${s.mode}">${escape(s.mode)}</span></td>
+    <td class="cell-mode"><span class="mode-badge mode-${s.mode}">${escape(s.mode)}</span>${st.clean ? '<span class="clean-badge" title="tg.clean=1 — hotrod skips synthetic delays and the Redis flake">clean</span>' : ''}</td>
     <td class="cell-knobs">${renderKnobsSummary(s)}</td>
     <td class="cell-runid advanced-only">${renderRunId(s.id, st)}</td>
-    <td class="cell-activity">${renderActivity(st)}</td>
+    <td class="cell-activity">${renderActivity(st, s.id)}</td>
     <td class="cell-last">${renderLast(s.id)}</td>
     <td class="cell-last-error advanced-only ${st.last_error ? 'has-error' : 'no-error'}">${escape(st.last_error || '—')}</td>
   `;
+  const copyBtn = tr.querySelector('.runid-copy');
+  if (copyBtn) {
+    copyBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      copyRunId(copyBtn.dataset.runid);
+    });
+  }
   // active cell
   const cellActive = tr.querySelector('.cell-active .cell-active-container');
   if (s.mode === 'burst') {
@@ -213,7 +304,7 @@ function renderRow(s) {
   return tr;
 }
 
-function renderActivity(st) {
+function renderActivity(st, scenarioId) {
   if (!st.active) return '<span class="dim">—</span>';
   const elapsed = formatElapsed(st.started_at);
   const sentCount = st.sent || 0;
@@ -224,7 +315,31 @@ function renderActivity(st) {
   const errorBadgeClass = errorCount > 0 ? 'activity-errors-active' : 'activity-errors-zero';
   const errorBadge = `<span class="activity-errors ${errorBadgeClass}" title="errors">${errorCount} errors</span>`;
 
-  return `<div class="activity-container">${elapsedBadge}${sentBadge}${errorBadge}</div>`;
+  // Run-scoped trace link. `scenario.run_id` is a span attribute on every hop
+  // (baggage -> attribute processor), so this isolates one run's traces.
+  const runChip = st.run_id ? `
+    <span class="runid-chip">
+      <a class="runid-link" href="${jaegerUrl(scenarioId, st.run_id)}" target="_blank" rel="noopener" data-stop
+         title="Open this run in Jaeger (filters on scenario.run_id)">run ${escape(st.run_id.slice(-8))}</a>
+      <button class="runid-copy" type="button" data-runid="${escape(st.run_id)}" title="Copy full scenario.run_id">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <rect x="9" y="9" width="11" height="11" rx="2"></rect>
+          <path d="M5 15V5a2 2 0 012-2h8"></path>
+        </svg>
+      </button>
+    </span>` : '';
+
+  return `<div class="activity-container">${elapsedBadge}${sentBadge}${errorBadge}${runChip}</div>`;
+}
+
+async function copyRunId(runId) {
+  if (!runId) return;
+  try {
+    await navigator.clipboard.writeText(runId);
+    showToast(`Copied run_id ${runId.slice(-8)}`, 'success');
+  } catch {
+    showToast('Could not copy run_id (clipboard blocked)', 'error');
+  }
 }
 
 function formatElapsed(startedAtIso) {
@@ -297,7 +412,7 @@ function relativeTime(iso) {
 async function fireBurst(id) {
   const s = catalog.find((c) => c.id === id);
   const knobs = getSavedKnobs(s);
-  const result = await postJson(`/api/scenarios/${id}/run`, knobs);
+  const result = await postJson(`/api/scenarios/${id}/run`, { ...knobs, clean: isCleanMode() });
   if (result.status === 'cap_exceeded') {
     showToast(result.reason || 'Safety cap reached — burst request refused', 'error');
   } else {
@@ -308,7 +423,7 @@ async function fireBurst(id) {
 async function startSustained(id) {
   const s = catalog.find((c) => c.id === id);
   const knobs = getSavedKnobs(s);
-  await postJson(`/api/scenarios/${id}/run`, knobs);
+  await postJson(`/api/scenarios/${id}/run`, { ...knobs, clean: isCleanMode() });
   showToast(`Sustained flow started for ${s.name}`, 'success');
 }
 
@@ -391,13 +506,19 @@ function updateUnreachableBanner() {
 
 function escape(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' })[c]); }
 
-function jaegerUrl(scenarioId) {
-  const tags = encodeURIComponent(JSON.stringify({ 'scenario.id': scenarioId }));
-  return `${jaegerUi}/search?service=traffic-generator&tags=${tags}&lookback=1h`;
+function jaegerUrl(scenarioId, runId) {
+  const tags = { 'scenario.id': scenarioId };
+  if (runId) tags['scenario.run_id'] = runId;
+  return `${jaegerUi}/search?service=traffic-generator&tags=${encodeURIComponent(JSON.stringify(tags))}&lookback=1h`;
+}
+
+function isCleanMode() {
+  return Boolean($('#clean-mode')?.checked);
 }
 
 // Drawer
 function openDrawer(s) {
+  closeExporterDrawer();
   openDrawerFor = s;
   $('#drawer').hidden = false;
   $('#drawer-title').textContent = s.name;
@@ -678,9 +799,380 @@ function renderDrawerHistory(s) {
   }
   for (const it of items) {
     const li = document.createElement('li');
-    li.innerHTML = `<span>${it.run_id.slice(-8)}</span><a href="${it.jaeger_url || jaegerUrl(s.id)}" target="_blank" rel="noopener">Jaeger →</a>`;
+    li.innerHTML = `<span>${it.run_id.slice(-8)}</span><a href="${it.jaeger_url || jaegerUrl(s.id, it.run_id)}" target="_blank" rel="noopener">Jaeger →</a>`;
     ul.appendChild(li);
   }
+}
+
+async function loadExporters() {
+  try {
+    const data = await fetch('/api/exporters').then((r) => r.json());
+    exportersList = data.exporters || [];
+    renderExporters();
+    if (exportersList.length > 0) {
+      runExporterProbe({ silent: true });
+    }
+  } catch (err) {
+    console.error('Failed to load exporters', err);
+  }
+}
+
+async function runExporterProbe({ id, silent = false } = {}) {
+  const targets = id ? exportersList.filter((e) => e.id === id) : exportersList;
+  for (const t of targets) {
+    exporterProbes[t.id] = { ...(exporterProbes[t.id] || {}), checking: true };
+  }
+  renderExporters();
+
+  const btn = $('#probe-all-exporters');
+  if (!id && btn) {
+    btn.disabled = true;
+    btn.textContent = 'Verifying…';
+  }
+
+  try {
+    const { probes } = await postJson('/api/exporters/probe', id ? { id } : {});
+    if (probes) {
+      for (const [expId, result] of Object.entries(probes)) {
+        exporterProbes[expId] = { ...result, checking: false };
+      }
+    }
+    if (!silent) {
+      if (id) {
+        const p = exporterProbes[id];
+        showToast(
+          p?.ok
+            ? `${id} verified (HTTP ${p.status} · ${p.latency_ms}ms)`
+            : `${id} check failed (${p?.error || 'unreachable'})`,
+          p?.ok ? 'success' : 'error'
+        );
+      } else {
+        const okCount = Object.values(probes || {}).filter((p) => p.ok).length;
+        const total = Object.keys(probes || {}).length;
+        showToast(
+          `Verified ${okCount} / ${total} exporter endpoints`,
+          okCount === total ? 'success' : 'info'
+        );
+      }
+    }
+  } catch (err) {
+    for (const t of targets) {
+      exporterProbes[t.id] = { ok: false, error: 'probe_failed', checking: false };
+    }
+    if (!silent) showToast(`Endpoint verification failed: ${err.message}`, 'error');
+  } finally {
+    if (!id && btn) {
+      btn.disabled = false;
+      btn.textContent = 'Verify Endpoints';
+    }
+    renderExporters();
+  }
+}
+
+async function handleToggleExporter(exporter, customSignals = null) {
+  const payload = { id: exporter.id };
+  let actionDesc = '';
+  if (Array.isArray(customSignals)) {
+    payload.signals = customSignals;
+    actionDesc = customSignals.length > 0
+      ? `Updated ${exporter.name} signals (${customSignals.join(', ')})`
+      : `Disabled all signals for ${exporter.name}`;
+  } else {
+    const nextEnabled = !exporter.enabled;
+    payload.enabled = nextEnabled;
+    actionDesc = `${nextEnabled ? 'Enabled' : 'Disabled'} exporting to ${exporter.name} (${exporter.host})`;
+  }
+  try {
+    const res = await postJson('/api/exporters/toggle', payload);
+    if (res.error) {
+      showToast(`Failed to update ${exporter.id}: ${res.error}`, 'error');
+      return;
+    }
+    exportersList = res.exporters || exportersList;
+    renderExporters();
+    const reloadSuffix = res.reload?.reloaded ? ' · collector hot-reloaded' : '';
+    showToast(`${actionDesc}${reloadSuffix}`, 'success');
+  } catch (err) {
+    showToast(`Could not update exporter ${exporter.id}`, 'error');
+  }
+}
+
+function suggestNextExporterId() {
+  const used = new Set(exportersList.map((e) => e.id));
+  let idx = exportersList.length + 1;
+  while (used.has(`otlphttp/bmchelix${idx}`)) idx++;
+  return `otlphttp/bmchelix${idx}`;
+}
+
+function openExporterDrawer(exporter = null) {
+  closeDrawer();
+  const drawer = $('#exporter-drawer');
+  if (!drawer) return;
+
+  const isEdit = Boolean(exporter);
+  editingExporterId = isEdit ? exporter.id : null;
+  $('#exporter-drawer-title').textContent = isEdit ? `Edit ${exporter.name}` : 'New Exporter';
+
+  const idInput = $('#exp-id');
+  const endpointInput = $('#exp-endpoint');
+  const sourceInput = $('#exp-source');
+  const apiKeyInput = $('#exp-apikey');
+  const apiKeyHint = $('#exp-apikey-hint');
+  const apiKeyToggle = $('#exp-apikey-toggle');
+  const deleteBtn = $('#exp-delete-btn');
+
+  idInput.value = isEdit ? exporter.id : suggestNextExporterId();
+  idInput.readOnly = isEdit;
+  endpointInput.value = isEdit ? exporter.endpoint : '';
+  sourceInput.value = isEdit && exporter.source !== '—' ? exporter.source : 'HotRod';
+
+  apiKeyInput.value = '';
+  apiKeyInput.type = 'password';
+  if (apiKeyToggle) apiKeyToggle.textContent = 'Show';
+
+  if (isEdit && exporter.configured) {
+    const previewLabel = exporter.tenant_id
+      ? `${exporter.tenant_id} · ${exporter.key_preview}`
+      : exporter.key_preview;
+    apiKeyInput.placeholder = `Keep existing (${previewLabel}) or paste new key`;
+    apiKeyHint.innerHTML = 'Leave blank to keep the existing API key, or paste a new key to replace it.';
+  } else {
+    apiKeyInput.placeholder = 'tenant_id::access_key::secret_key';
+    apiKeyHint.innerHTML = 'Format: <code>&lt;tenant_id&gt;::&lt;access_key&gt;::&lt;secret&gt;</code>';
+  }
+
+  const activeSigs = isEdit ? (exporter.signals || []) : ['traces', 'metrics', 'logs'];
+  $('#exp-sig-traces').checked = activeSigs.includes('traces');
+  $('#exp-sig-metrics').checked = activeSigs.includes('metrics');
+  $('#exp-sig-logs').checked = activeSigs.includes('logs');
+
+  if (deleteBtn) deleteBtn.hidden = !isEdit;
+  drawer.hidden = false;
+  (isEdit ? endpointInput : idInput).focus();
+}
+
+function closeExporterDrawer() {
+  editingExporterId = null;
+  const drawer = $('#exporter-drawer');
+  if (drawer) drawer.hidden = true;
+}
+
+async function handleSaveExporterForm(ev) {
+  ev.preventDefault();
+  const id = $('#exp-id').value.trim();
+  const endpoint = $('#exp-endpoint').value.trim();
+  const source = $('#exp-source').value.trim() || 'HotRod';
+  const apiKey = $('#exp-apikey').value.trim();
+  const signals = [];
+  if ($('#exp-sig-traces').checked) signals.push('traces');
+  if ($('#exp-sig-metrics').checked) signals.push('metrics');
+  if ($('#exp-sig-logs').checked) signals.push('logs');
+
+  const saveBtn = $('#exp-save-btn');
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving…';
+  }
+
+  try {
+    const res = await postJson('/api/exporters/save', {
+      id,
+      endpoint,
+      source,
+      apiKey,
+      signals,
+    });
+    if (res.error) {
+      showToast(res.error, 'error');
+      return;
+    }
+    exportersList = res.exporters || exportersList;
+    const savedId = res.exporterId || id;
+    const wasEdit = Boolean(editingExporterId);
+    closeExporterDrawer();
+    renderExporters();
+    const reloadSuffix = res.reload?.reloaded ? ' · collector hot-reloaded' : '';
+    showToast(
+      `${wasEdit ? 'Updated' : 'Added'} exporter ${savedId}${reloadSuffix}`,
+      'success'
+    );
+    runExporterProbe({ id: savedId, silent: true });
+  } catch (err) {
+    showToast(`Failed to save exporter: ${err.message}`, 'error');
+  } finally {
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Save & Reload Collector';
+    }
+  }
+}
+
+async function handleDeleteExporter() {
+  if (!editingExporterId) return;
+  const targetId = editingExporterId;
+  try {
+    const res = await postJson('/api/exporters/delete', { id: targetId });
+    if (res.error) {
+      showToast(res.error, 'error');
+      return;
+    }
+    exportersList = res.exporters || exportersList;
+    delete exporterProbes[targetId];
+    closeExporterDrawer();
+    renderExporters();
+    const reloadSuffix = res.reload?.reloaded ? ' · collector hot-reloaded' : '';
+    showToast(`Removed exporter ${targetId}${reloadSuffix}`, 'info');
+  } catch (err) {
+    showToast(`Failed to delete ${targetId}: ${err.message}`, 'error');
+  }
+}
+
+function renderExporters() {
+  const container = $('#exporters-content');
+  const countBadge = $('#exporters-count');
+  if (!container) return;
+
+  const activeCount = exportersList.filter((e) => e.enabled).length;
+  if (countBadge) {
+    countBadge.textContent = `${activeCount} / ${exportersList.length} active`;
+  }
+
+  container.innerHTML = '';
+  if (exportersList.length === 0) {
+    const card = document.createElement('div');
+    card.className = 'empty-bucket-card';
+    card.innerHTML = '<p class="empty-text">No Helix exporters found in collector configuration.</p>';
+    container.appendChild(card);
+    return;
+  }
+
+  const table = document.createElement('table');
+  table.className = 'scenarios-table exporters-table';
+  table.innerHTML = `
+    <thead>
+      <tr>
+        <th>Exporter</th>
+        <th>Sending</th>
+        <th>Endpoint</th>
+        <th>Tenant ID</th>
+        <th>X-Source</th>
+        <th>Signals</th>
+        <th>Connection</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody class="exporter-rows"></tbody>
+  `;
+  const tbody = table.querySelector('.exporter-rows');
+
+  for (const exp of exportersList) {
+    const tr = document.createElement('tr');
+    tr.dataset.exporterId = exp.id;
+    if (exp.enabled) tr.classList.add('active');
+    else tr.classList.add('exporter-disabled');
+
+    const signalsHtml = ['traces', 'metrics', 'logs']
+      .map((sig) => {
+        const isOn = exp.signals?.includes(sig);
+        return `<button type="button" class="signal-pill ${isOn ? 'signal-on' : 'signal-off'}" data-signal="${escape(sig)}" title="Click to toggle ${escape(sig)} pipeline for ${escape(exp.name)}">${escape(sig)}</button>`;
+      })
+      .join('');
+
+    const tenantHtml = exp.tenant_id
+      ? `<span class="tenant-badge" title="Key preview: ${escape(exp.key_preview)}">${escape(exp.tenant_id)}</span>`
+      : `<span class="tenant-badge tenant-unconfigured">unconfigured</span>`;
+
+    tr.innerHTML = `
+      <td class="cell-exporter-name">
+        <div class="exporter-id">${escape(exp.id)}</div>
+      </td>
+      <td class="cell-active"><div class="cell-active-container"></div></td>
+      <td class="cell-endpoint">
+        <a href="${escape(exp.endpoint)}" target="_blank" rel="noopener" class="endpoint-link" data-stop>${escape(exp.endpoint)}</a>
+      </td>
+      <td class="cell-tenant">${tenantHtml}</td>
+      <td class="cell-source"><span class="source-badge">${escape(exp.source)}</span></td>
+      <td class="cell-signals"><div class="signals-list">${signalsHtml}</div></td>
+      <td class="cell-probe">${renderExporterProbeCell(exp)}</td>
+      <td class="cell-actions">
+        <button type="button" class="probe-one-btn edit-exporter-btn" title="Edit ${escape(exp.id)} configuration">Edit</button>
+      </td>
+    `;
+
+    const cellActive = tr.querySelector('.cell-active .cell-active-container');
+    const toggle = document.createElement('button');
+    toggle.className = 'toggle' + (exp.enabled ? ' on' : '');
+    toggle.type = 'button';
+    toggle.setAttribute('aria-pressed', String(!!exp.enabled));
+    toggle.title = exp.enabled
+      ? `Stop exporting all signals to ${exp.host}`
+      : `Enable exporting all signals to ${exp.host}`;
+    toggle.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      handleToggleExporter(exp);
+    });
+    cellActive.appendChild(toggle);
+
+    // Per-signal pill toggles
+    tr.querySelectorAll('.signal-pill').forEach((pill) => {
+      pill.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const sig = pill.dataset.signal;
+        const cur = new Set(exp.signals || []);
+        if (cur.has(sig)) cur.delete(sig);
+        else cur.add(sig);
+        const ordered = ['traces', 'metrics', 'logs'].filter((s) => cur.has(s));
+        handleToggleExporter(exp, ordered);
+      });
+    });
+
+    const probeBtn = tr.querySelector('.test-exporter-btn');
+    if (probeBtn) {
+      probeBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        runExporterProbe({ id: exp.id });
+      });
+    }
+
+    const editBtn = tr.querySelector('.edit-exporter-btn');
+    if (editBtn) {
+      editBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        openExporterDrawer(exp);
+      });
+    }
+
+    tr.addEventListener('click', (ev) => {
+      if (ev.target.closest('[data-stop]')) return;
+      if (ev.target.closest('button')) return;
+      openExporterDrawer(exp);
+    });
+
+    tbody.appendChild(tr);
+  }
+
+  container.appendChild(table);
+}
+
+function renderExporterProbeCell(exp) {
+  const probe = exporterProbes[exp.id];
+  let badge = '<span class="probe-badge probe-unknown">Not tested</span>';
+  if (probe?.checking) {
+    badge = '<span class="probe-badge probe-checking">Checking…</span>';
+  } else if (probe) {
+    if (probe.ok) {
+      badge = `<span class="probe-badge probe-ok" title="Authenticated OTLP probe succeeded (HTTP ${probe.status})"><span class="status-dot"></span>${probe.status} OK · ${probe.latency_ms}ms</span>`;
+    } else {
+      const label = probe.error || (probe.status ? `HTTP ${probe.status}` : 'Error');
+      badge = `<span class="probe-badge probe-fail" title="OTLP probe failed">${escape(label)}</span>`;
+    }
+  }
+  return `
+    <div class="probe-cell-wrap">
+      ${badge}
+      <button type="button" class="probe-one-btn test-exporter-btn" title="Test ${escape(exp.id)} endpoint">Test</button>
+    </div>
+  `;
 }
 
 bootstrap();

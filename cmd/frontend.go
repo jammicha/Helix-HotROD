@@ -30,11 +30,21 @@ var frontendCmd = &cobra.Command{
 		options.JaegerUI = jaegerUI
 
 		zapLogger := logger.With(zap.String("service", "frontend"))
-		logger := log.NewFactory(zapLogger).WithService("frontend")
+
+		telemetry, err := tracing.InitOTEL("frontend", otelExporter, zapLogger)
+		if err != nil {
+			return err
+		}
+		loggerProvider, err := tracing.InitLogger("frontend", otelExporter, zapLogger)
+		if err != nil {
+			return err
+		}
+
 		server := frontend.NewServer(
 			options,
-			tracing.InitOTEL("frontend", otelExporter, metricsFactory, logger),
-			logger,
+			telemetry.TracerProvider(),
+			telemetry.MeterProvider(),
+			log.NewFactory(zapLogger).WithLoggerProvider(loggerProvider),
 		)
 		return logError(zapLogger, server.Run())
 	},

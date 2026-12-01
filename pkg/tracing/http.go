@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/exceptions"
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/httperr"
 )
 
@@ -28,8 +29,11 @@ func NewHTTPClient(tp trace.TracerProvider) *HTTPClient {
 	return &HTTPClient{
 		TracerProvider: tp,
 		Client: &http.Client{
+			// The delay transport sits inside the otelhttp span, so a
+			// chaos.delay shows as the client-minus-server gap on the
+			// frontend to customer hop rather than as caller self time.
 			Transport: otelhttp.NewTransport(
-				http.DefaultTransport,
+				delayTransport{base: http.DefaultTransport, pathPrefix: "/customer"},
 				otelhttp.WithTracerProvider(tp),
 				otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
 					if strings.HasPrefix(r.URL.Path, "/customer") {
@@ -64,10 +68,18 @@ func (c *HTTPClient) GetJSON(ctx context.Context, _ string /* endpoint */, url s
 		if err != nil {
 			return err
 		}
+		message := strings.TrimSpace(string(body))
+
+		// Preserve the domain exception type advertised by the callee, so a
+		// customer-not-found in the customer service is still a
+		// CustomerNotFoundError on the caller's spans.
+		if typed := exceptions.FromTypeName(res.Header.Get(exceptions.ExceptionTypeHeader), message); typed != nil {
+			return typed
+		}
 
 		return httperr.StatusError{
 			Code: res.StatusCode,
-			Err:  errors.New(string(body)),
+			Err:  errors.New(message),
 		}
 	}
 

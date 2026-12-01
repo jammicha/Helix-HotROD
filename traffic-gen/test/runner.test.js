@@ -288,6 +288,55 @@ describe('runner — baggage propagation', () => {
     expect(hr.requests[0].headers.baggage).toContain('scenario.mode=sustained');
     await hr.close();
   });
+
+  test('a per-run clean override adds tg.clean=1 regardless of the scenario default', async () => {
+    const hr = await startMockHotrod();
+    const tracker = createTracker({ maxInFlight: 100 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url });
+    await runner.run(getScenario('route_saturation'), { count: 1, concurrency: 1, clean: true });
+    expect(hr.requests).toHaveLength(1);
+    expect(hr.requests[0].headers.baggage).toContain('tg.clean=1');
+    await hr.close();
+  });
+
+  test('clean:false suppresses tg.clean for a scenario that defaults to clean', async () => {
+    const hr = await startMockHotrod();
+    const tracker = createTracker({ maxInFlight: 100 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url, fluctuate: false });
+    runner.run(getScenario('baseline'), { rps: 20, duration: 0.3, clean: false });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(hr.requests.length).toBeGreaterThan(0);
+    expect(hr.requests[0].headers.baggage).not.toContain('tg.clean');
+    await hr.close();
+  });
+
+  test('per-iteration baggage from nextCall propagates to the outbound header', async () => {
+    const hr = await startMockHotrod();
+    const tracker = createTracker({ maxInFlight: 100 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url });
+    const scenario = {
+      ...getScenario('route_saturation'),
+      nextCall: () => ({ customerId: 123, baggage: { 'chaos.db_timeout': '1', 'chaos.pool_exhausted': '1' } }),
+    };
+    await runner.run(scenario, { count: 1, concurrency: 1 });
+
+    expect(hr.requests).toHaveLength(1);
+    const baggage = hr.requests[0].headers.baggage;
+    expect(baggage).toContain('chaos.db_timeout=1');
+    expect(baggage).toContain('chaos.pool_exhausted=1');
+    // Default per-run flags still present.
+    expect(baggage).toContain('scenario.id=route_saturation');
+    await hr.close();
+  });
+
+  test('the effective clean flag is recorded on the run state', async () => {
+    const hr = await startMockHotrod();
+    const tracker = createTracker({ maxInFlight: 100 });
+    const runner = createRunner({ tracker, hotrodUrl: hr.url });
+    await runner.run(getScenario('route_saturation'), { count: 1, concurrency: 1, clean: true });
+    expect(tracker.scenarioState('route_saturation').clean).toBe(true);
+    await hr.close();
+  });
 });
 
 describe('runner — per-iteration traces', () => {

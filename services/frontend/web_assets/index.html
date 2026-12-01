@@ -3,6 +3,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0">
   <head>
     <title>HotROD - Rides On Demand</title>
+    <!-- Browser RUM: point the OTLP/HTTP exporter at a collector that allows
+         this page's origin via CORS. Keep this before the app scripts so page
+         load and interactions are instrumented. -->
+    <script>
+      window.HOTROD_OTEL = {
+        endpoint: 'http://localhost:4332/v1/traces',
+        serviceName: 'hotrod-browser',
+        namespace: 'hotrod',
+        environment: 'production',
+        // Optional: only needed when the backend maps business services from
+        // an attribute rather than its own entity configuration.
+        businessService: 'Helix Hotrod',
+      };
+    </script>
+    <script src="otel-browser.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jquery@3.7.0/dist/jquery.min.js"></script>
     <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/bootstrap/3.3.7/css/bootstrap.min.css" integrity="sha384-BVYiiSIFeK1dGmJRAkycuHAHRg32OmUcww7on3RYdg4Va+PmSTsz/K68vbdEjh4u" crossorigin="anonymous">
     <script src="https://maxcdn.bootstrapcdn.com/bootstrap/3.3.7/js/bootstrap.min.js" integrity="sha384-Tc5IQib027qvyjSMfHjOMaLkfuWVxZxUPnCJA7l2mCWNIpG9mGCD8wGNIcPD7Txa" crossorigin="anonymous"></script>

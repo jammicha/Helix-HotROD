@@ -5,6 +5,13 @@ receivers:
         endpoint: 0.0.0.0:4317
       http:
         endpoint: 0.0.0.0:4318
+        # The HotROD page exports browser spans directly to the collector, so
+        # the OTLP/HTTP receiver must answer CORS preflights. Wide-open is fine
+        # for a demo; restrict allowed_origins in a shared environment.
+        cors:
+          allowed_origins: ["*"]
+          allowed_headers: ["*"]
+          max_age: 7200
 
 processors:
   batch:
@@ -17,15 +24,27 @@ processors:
         statements:
           - set(attributes["deployment.environment"], "production")
           - set(attributes["demo.enriched_by"], "otel-collector")
+      # Go derives exception.type from the fully-qualified Go type, e.g.
+      # "github.com/.../pkg/exceptions.CustomerNotFoundError". Trim it to the
+      # bare type so an exceptions dashboard groups on a short, stable name.
+      - context: spanevent
+        statements:
+          - replace_pattern(attributes["exception.type"], "^.*[.]", "") where name == "exception" and attributes["exception.type"] != nil
+    log_statements:
+      - context: log
+        statements:
+          - replace_pattern(attributes["exception.type"], "^.*[.]", "") where attributes["exception.type"] != nil
 
   # Drop internal health-check and Prometheus scrape spans so they don't
   # pollute the trace backend — a common real-world collector use case.
+  # `url.path` is the current semantic convention; `http.target` is kept for
+  # instrumentation that still emits the pre-1.20 attribute name.
   filter/drop_health:
     error_mode: ignore
     traces:
       span:
-        - 'attributes["http.target"] == "/health"'
-        - 'attributes["http.target"] == "/metrics"'
+        - 'attributes["url.path"] == "/health" or attributes["http.target"] == "/health"'
+        - 'attributes["url.path"] == "/metrics" or attributes["http.target"] == "/metrics"'
         - 'resource.attributes["service.name"] == "traffic-generator" and status.code != 2'
 
 exporters:
@@ -33,6 +52,12 @@ exporters:
     endpoint: jaeger:4317
     tls:
       insecure: true
+  # Prometheus scrapes the metrics pipeline here (service SDK metrics plus the
+  # spanmetrics connector's RED metrics).
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    resource_to_telemetry_conversion:
+      enabled: true
   debug:
     verbosity: basic
 
@@ -42,8 +67,9 @@ connectors:
       explicit:
         buckets: [10ms, 50ms, 100ms, 500ms, 1s, 5s]
     dimensions:
-      - name: http.method
-      - name: http.status_code
+      # Current semantic-convention names (otelhttp >= 1.20).
+      - name: http.request.method
+      - name: http.response.status_code
     metrics_flush_interval: 15s
 
 service:
@@ -57,7 +83,7 @@ service:
     metrics:
       receivers: [otlp, spanmetrics]
       processors: [batch]
-      exporters: [debug]
+      exporters: [prometheus, debug]
 
     logs:
       receivers: [otlp]

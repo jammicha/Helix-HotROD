@@ -9,17 +9,17 @@ import (
 	"encoding/json"
 	"errors"
 	"expvar"
-	"fmt"
 	"net/http"
 	"path"
 	"strconv"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 
+	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/exceptions"
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/httperr"
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/log"
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/tracing"
@@ -53,12 +53,12 @@ type ConfigOptions struct {
 }
 
 // NewServer creates a new frontend.Server
-func NewServer(options ConfigOptions, tracer trace.TracerProvider, logger log.Factory) *Server {
+func NewServer(options ConfigOptions, tracer trace.TracerProvider, meterProvider metric.MeterProvider, logger log.Factory) *Server {
 	return &Server{
 		hostPort: options.FrontendHostPort,
 		tracer:   tracer,
 		logger:   logger,
-		bestETA:  newBestETA(tracer, logger, options),
+		bestETA:  newBestETA(tracer, meterProvider, logger, options),
 		assetFS:  httpfs.PrefixedFS("web_assets", http.FS(assetFS)),
 		basepath: options.Basepath,
 		jaegerUI: options.JaegerUI,
@@ -78,7 +78,7 @@ func (s *Server) Run() error {
 }
 
 func (s *Server) createServeMux() http.Handler {
-	mux := tracing.NewServeMux(true, s.tracer, s.logger)
+	mux := tracing.NewServeMux(s.tracer, s.logger)
 	p := path.Join("/", s.basepath)
 	mux.Handle(p, http.StripPrefix(p, http.FileServer(s.assetFS)))
 	mux.Handle(path.Join(p, "/dispatch"), http.HandlerFunc(s.dispatch))
@@ -97,9 +97,14 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	
-	s.logger.For(ctx).Info(fmt.Sprintf("Raw HTTP headers: %+v", r.Header))
-	s.logger.For(ctx).Info(fmt.Sprintf("Parsed OTel baggage scenario.id: '%s'", tracing.BaggageItem(ctx, "scenario.id")))
+
+	// Baggage arrives on the W3C `baggage` header; log the value we care about
+	// instead of dumping every inbound header (which would leak credentials).
+	s.logger.For(ctx).Debug("Received OTel baggage",
+		zap.String("scenario.id", tracing.BaggageItem(ctx, "scenario.id")),
+		zap.String("scenario.run_id", tracing.BaggageItem(ctx, "scenario.run_id")),
+		zap.String("tg.clean", tracing.BaggageItem(ctx, "tg.clean")),
+	)
 
 	s.logger.For(ctx).Info("HTTP request received", zap.String("method", r.Method), zap.Stringer("url", r.URL))
 	customerVal := r.URL.Query().Get("customer")
@@ -121,9 +126,8 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 
 	if httperr.HandleError(w, err, http.StatusInternalServerError) {
 		span := trace.SpanFromContext(ctx)
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		s.logger.For(ctx).Error("request failed", zap.Error(err))
+		exceptions.Record(span, err)
+		s.logger.For(ctx).Error("request failed", exceptions.LogFields(err)...)
 		return
 	}
 
@@ -134,9 +138,8 @@ func (s *Server) writeResponse(response any, w http.ResponseWriter, r *http.Requ
 	data, err := json.Marshal(response)
 	if httperr.HandleError(w, err, http.StatusInternalServerError) {
 		span := trace.SpanFromContext(r.Context())
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		s.logger.For(r.Context()).Error("cannot marshal response", zap.Error(err))
+		exceptions.Record(span, err)
+		s.logger.For(r.Context()).Error("cannot marshal response", exceptions.LogFields(err)...)
 		return
 	}
 

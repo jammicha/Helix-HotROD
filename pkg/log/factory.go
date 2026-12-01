@@ -7,6 +7,7 @@ package log
 import (
 	"context"
 
+	otellog "go.opentelemetry.io/otel/log"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -15,8 +16,8 @@ import (
 // Factory is the default logging wrapper that can create
 // logger instances either for a given Context or context-less.
 type Factory struct {
-	logger      *zap.Logger
-	serviceName string
+	logger   *zap.Logger
+	provider otellog.LoggerProvider
 }
 
 // NewFactory creates a new Factory.
@@ -24,15 +25,16 @@ func NewFactory(logger *zap.Logger) Factory {
 	return Factory{logger: logger}
 }
 
-// WithService returns a copy of Factory with the serviceName set.
-func (b Factory) WithService(serviceName string) Factory {
-	b.serviceName = serviceName
+// WithLoggerProvider attaches an OpenTelemetry logger provider. When set,
+// every record is also exported over OTLP with trace/span correlation.
+func (b Factory) WithLoggerProvider(provider otellog.LoggerProvider) Factory {
+	b.provider = provider
 	return b
 }
 
 // Bg creates a context-unaware logger.
 func (b Factory) Bg() Logger {
-	return wrapper{logger: b.logger, serviceName: b.serviceName}
+	return wrapper{logger: b.logger, provider: b.provider}
 }
 
 // For returns a context-aware Logger. If the context
@@ -40,7 +42,7 @@ func (b Factory) Bg() Logger {
 // echo-ed into the span.
 func (b Factory) For(ctx context.Context) Logger {
 	if span := trace.SpanFromContext(ctx); span != nil {
-		logger := spanLogger{span: span, logger: b.logger, serviceName: b.serviceName}
+		logger := spanLogger{span: span, logger: b.logger, provider: b.provider}
 		logger.spanFields = []zapcore.Field{
 			zap.String("trace_id", span.SpanContext().TraceID().String()),
 			zap.String("span_id", span.SpanContext().SpanID().String()),
@@ -52,5 +54,5 @@ func (b Factory) For(ctx context.Context) Logger {
 
 // With creates a child logger, and optionally adds some context fields to that logger.
 func (b Factory) With(fields ...zapcore.Field) Factory {
-	return Factory{logger: b.logger.With(fields...)}
+	return Factory{logger: b.logger.With(fields...), provider: b.provider}
 }

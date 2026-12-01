@@ -30,6 +30,7 @@ services:
     ports:
       - "4331:4317"
       - "4332:4318"
+      - "8889:8889" # Prometheus metrics endpoint of the collector
     networks:
       - jaeger-example
     depends_on:
@@ -46,7 +47,8 @@ services:
       context: .
       dockerfile: Dockerfile.hotrod
       args:
-        JAEGER_REF: ${JAEGER_REF:-main}
+        # Must match the commit of ./jaeger-src (see Dockerfile.hotrod).
+        JAEGER_REF: ${JAEGER_REF:-0e59f03bbf839d1b65444db3573d9ce4ef54dc45}
     # image: ${REGISTRY:-}jaegertracing/example-hotrod:${HOTROD_VERSION:-latest}
     ports:
       - "8081:8080"
@@ -72,6 +74,8 @@ services:
       - JAEGER_UI=http://localhost:16680
     volumes:
       - ./traffic-gen/src:/app/src:ro
+      - ./otel-collector-helix-config.yaml:/app/otel-collector-helix-config.yaml
+      - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - jaeger-example
     depends_on:

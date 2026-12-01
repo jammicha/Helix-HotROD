@@ -6,18 +6,20 @@ package frontend
 
 import (
 	"context"
-	"errors"
 	"math"
 	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 
+	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/exceptions"
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/log"
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/pool"
+	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/tracing"
 	"github.com/jaegertracing/jaeger/examples/hotrod/services/config"
 	"github.com/jaegertracing/jaeger/examples/hotrod/services/customer"
 	"github.com/jaegertracing/jaeger/examples/hotrod/services/driver"
@@ -39,7 +41,7 @@ type Response struct {
 	ETA    time.Duration
 }
 
-func newBestETA(tracer trace.TracerProvider, logger log.Factory, options ConfigOptions) *bestETA {
+func newBestETA(tracer trace.TracerProvider, meterProvider metric.MeterProvider, logger log.Factory, options ConfigOptions) *bestETA {
 	return &bestETA{
 		customer: customer.NewClient(
 			tracer,
@@ -48,6 +50,7 @@ func newBestETA(tracer trace.TracerProvider, logger log.Factory, options ConfigO
 		),
 		driver: driver.NewClient(
 			tracer,
+			meterProvider,
 			logger.With(zap.String("component", "driver_client")),
 			options.DriverHostPort,
 		),
@@ -105,7 +108,7 @@ func (eta *bestETA) Get(ctx context.Context, customerID int) (*Response, error) 
 	resp := &Response{ETA: math.MaxInt64}
 	for _, result := range results {
 		if result.err != nil {
-			return nil, err
+			return nil, result.err
 		}
 		if result.route.ETA < resp.ETA {
 			resp.ETA = result.route.ETA
@@ -113,7 +116,7 @@ func (eta *bestETA) Get(ctx context.Context, customerID int) (*Response, error) 
 		}
 	}
 	if resp.Driver == "" {
-		return nil, errors.New("no routes found")
+		return nil, exceptions.NewNoRouteAvailable("no routes found")
 	}
 
 	span.AddEvent("driver.assigned", trace.WithAttributes(
@@ -135,6 +138,16 @@ func (eta *bestETA) getRoutes(ctx context.Context, cust *customer.Customer, driv
 	results := make([]routeResult, 0, len(drivers))
 	wg := sync.WaitGroup{}
 	routesLock := sync.Mutex{}
+	// chaos.pool_exhausted simulates the route fan-out pool being fully
+	// saturated: the dispatch gives up waiting for a worker instead of fanning
+	// out. Recorded once per dispatch so it does not multiply by driver count.
+	if tracing.BaggageItem(ctx, "chaos.pool_exhausted") == "1" {
+		_, waitSpan := eta.tracer.Start(ctx, "Queue for route worker", trace.WithSpanKind(trace.SpanKindInternal))
+		err := exceptions.NewWorkerPoolExhausted("route worker pool saturated: no worker became available")
+		exceptions.Record(waitSpan, err)
+		waitSpan.End()
+		return []routeResult{{err: err}}
+	}
 	for _, dd := range drivers {
 		wg.Add(1)
 		drv := dd // capture loop var

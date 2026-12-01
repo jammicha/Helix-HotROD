@@ -3,20 +3,38 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hotrod Traffic Generator</title>
+  <title>Helix Hotrod Traffic Generator</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&family=Source+Code+Pro:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
-  <link rel="stylesheet" href="/style.css?v=2.0.3">
+  <link rel="stylesheet" href="/style.css?v=2.3.0">
 </head>
 <body>
   <header class="app-header">
     <div class="header-container">
-      <div class="title">Hotrod Traffic Generator</div>
+      <div class="brand">
+        <a class="brand-logo-link" href="/" aria-label="Helix Hotrod Traffic Generator home">
+          <!-- BMC Helix wordmark (ADAPT brand assets). The dark theme uses the
+               reversed lockup so the wordmark stays legible on #22242a. -->
+          <img class="brand-logo brand-logo--light" src="/bmc-helix-logo.svg"
+               alt="BMC Helix" width="107" height="26">
+          <img class="brand-logo brand-logo--dark" src="/bmc-helix-logo-reversed.svg"
+               alt="" width="107" height="26" aria-hidden="true">
+        </a>
+        <span class="brand-divider" aria-hidden="true"></span>
+        <h1 class="title">Helix Hotrod Traffic Generator</h1>
+      </div>
       <div class="meta">
         <span id="in-flight" class="in-flight">0 / 100 in flight</span>
+        <span id="collector-status" class="collector-status" title="Checking OTLP collector…">
+          <span class="status-dot"></span><span class="status-label">OTLP</span>
+        </span>
         <a id="jaeger-link" href="http://localhost:16686" target="_blank" rel="noopener">Jaeger →</a>
+        <a id="metrics-link" class="signal-link" href="http://localhost:8889/metrics" target="_blank" rel="noopener" hidden>Metrics →</a>
+        <label class="advanced-toggle clean-toggle" title="Send tg.clean=1 baggage so hotrod skips its synthetic delays and the Redis flake">
+          <input type="checkbox" id="clean-mode"> Clean
+        </label>
         <label class="advanced-toggle"><input type="checkbox" id="advanced"> Advanced</label>
         <button id="theme-toggle" class="theme-toggle" type="button" title="Toggle Theme" aria-label="Toggle Theme">🌙</button>
         <button id="stop-all" type="button" class="danger">Stop all</button>
@@ -49,6 +67,25 @@
       </div>
       <div id="inactive-content" class="bucket-content"></div>
     </section>
+
+    <!-- Configured Exporters Section -->
+    <section id="exporters-bucket" class="bucket-section exporters-bucket-section">
+      <div class="bucket-header">
+        <h2 class="bucket-title">
+          Configured Exporters
+          <span id="exporters-count" class="count-badge">0 / 0 active</span>
+        </h2>
+        <div class="bucket-actions">
+          <button id="new-exporter-btn" type="button" class="primary-action-btn" title="Add a new BMC Helix OTLP exporter to otel-collector-helix-config.yaml">
+            + New Exporter
+          </button>
+          <button id="probe-all-exporters" type="button" class="secondary-action-btn" title="Send a lightweight OTLP probe to verify reachability and API key authentication">
+            Verify Endpoints
+          </button>
+        </div>
+      </div>
+      <div id="exporters-content" class="bucket-content"></div>
+    </section>
   </main>
 
   <aside id="drawer" class="drawer" hidden>
@@ -64,8 +101,78 @@
     </div>
   </aside>
 
+  <aside id="exporter-drawer" class="drawer exporter-drawer" hidden>
+    <div class="drawer-header">
+      <h3 id="exporter-drawer-title">New Exporter</h3>
+      <button id="exporter-drawer-close" type="button">×</button>
+    </div>
+    <div class="drawer-body">
+      <form id="exporter-form" autocomplete="off">
+        <div class="exporter-field">
+          <label for="exp-id">Exporter ID</label>
+          <input id="exp-id" name="id" type="text" placeholder="otlphttp/bmchelix6" required>
+          <span class="knob-hint">Unique collector exporter name (auto-prefixed with <code>otlphttp/</code>)</span>
+        </div>
+
+        <div class="exporter-field">
+          <label for="exp-endpoint">Tenant Endpoint URL</label>
+          <input id="exp-endpoint" name="endpoint" type="url" placeholder="https://tenant-name.onbmc.com" required>
+          <span class="knob-hint">BMC Helix tenant base URL (without <code>/v1/traces</code>)</span>
+        </div>
+
+        <div class="exporter-field">
+          <label for="exp-source">X-Source Header</label>
+          <input id="exp-source" name="source" type="text" placeholder="HotRod" required>
+          <span class="knob-hint">Identifies this telemetry source in BMC Helix</span>
+        </div>
+
+        <div class="exporter-field">
+          <div class="exporter-label-row">
+            <label for="exp-apikey">X-Api-Key Header</label>
+            <button id="exp-apikey-toggle" type="button" class="link-mini-btn">Show</button>
+          </div>
+          <input id="exp-apikey" name="apiKey" type="password" placeholder="tenant_id::access_key::secret_key">
+          <span id="exp-apikey-hint" class="knob-hint">Format: <code>&lt;tenant_id&gt;::&lt;access_key&gt;::&lt;secret&gt;</code></span>
+        </div>
+
+        <h4>Signal Pipelines</h4>
+        <div class="exporter-signals-grid">
+          <label class="exporter-signal-row">
+            <span>Traces (<code>traces/helix</code>)</span>
+            <div class="knob-switch-wrapper">
+              <input type="checkbox" id="exp-sig-traces" checked class="knob-switch-input">
+              <span class="knob-switch-status"></span>
+              <span class="knob-switch"><span class="slider"></span></span>
+            </div>
+          </label>
+          <label class="exporter-signal-row">
+            <span>Metrics (<code>metrics</code>)</span>
+            <div class="knob-switch-wrapper">
+              <input type="checkbox" id="exp-sig-metrics" checked class="knob-switch-input">
+              <span class="knob-switch-status"></span>
+              <span class="knob-switch"><span class="slider"></span></span>
+            </div>
+          </label>
+          <label class="exporter-signal-row">
+            <span>Logs (<code>logs</code>)</span>
+            <div class="knob-switch-wrapper">
+              <input type="checkbox" id="exp-sig-logs" checked class="knob-switch-input">
+              <span class="knob-switch-status"></span>
+              <span class="knob-switch"><span class="slider"></span></span>
+            </div>
+          </label>
+        </div>
+
+        <div class="exporter-form-actions">
+          <button id="exp-save-btn" type="submit" class="fire-btn">Save &amp; Reload Collector</button>
+          <button id="exp-delete-btn" type="button" class="danger" hidden>Delete Exporter</button>
+        </div>
+      </form>
+    </div>
+  </aside>
+
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="/app.js?v=2.0.4" type="module"></script>
+  <script src="/app.js?v=2.3.0" type="module"></script>
 </body>
 </html>

@@ -94,6 +94,30 @@ export const scenarios = {
     defaults: { ramp: { baseRps: 1, maxRps: 50, rampDuration: 60, delay: 0, errorRate: 0 } },
     nextCall: () => ({ customerId: pickRandom(VALID_CUSTOMER_IDS) }),
   },
+
+  error_zoo: {
+    id: 'error_zoo',
+    name: 'The Error Zoo',
+    description: 'Every failure mode on rotation — 404s, DB outage and query timeouts, lock contention, redis flakes, corrupt driver records, missing drivers, and route-pool exhaustion',
+    mode: 'sustained',
+    // One shared stream that draws a different fault (or none) per request, so
+    // an exceptions dashboard fills with many types from a single scenario.
+    // Per-request flags travel as W3C baggage and are promoted to span
+    // attributes by the collector/hotrod baggage processor.
+    defaults: { sustained: { rps: 4, duration: 'forever', delay: 0, errorRate: 0 } },
+    nextCall: () => {
+      const valid = () => ({ customerId: pickRandom(VALID_CUSTOMER_IDS) });
+      const r = Math.random();
+      if (r < 0.12) return { customerId: pickRandom(INVALID_CUSTOMER_IDS) };         // CustomerNotFoundError
+      if (r < 0.24) return { ...valid(), baggage: { 'chaos.db_timeout': '1' } };     // DatabaseQueryTimeoutError
+      if (r < 0.36) return { ...valid(), baggage: { 'chaos.lock_timeout': '1' } };   // LockAcquisitionTimeoutError
+      if (r < 0.48) return { ...valid(), baggage: { 'tg.cascade': '1' } };           // DatabaseUnavailableError
+      if (r < 0.60) return { ...valid(), baggage: { 'chaos.driver_corrupt': '1' } }; // DriverProfileCorruptError
+      if (r < 0.72) return { ...valid(), baggage: { 'chaos.no_drivers': '1' } };     // NoDriversAvailableError
+      if (r < 0.84) return { ...valid(), baggage: { 'chaos.pool_exhausted': '1' } }; // WorkerPoolExhaustedError
+      return valid();                                                                // healthy (may still hit RedisTimeoutError)
+    },
+  },
 };
 
 export const SCENARIO_IDS = Object.keys(scenarios);

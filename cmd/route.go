@@ -23,11 +23,20 @@ var routeCmd = &cobra.Command{
 	Long:  `Starts Route service.`,
 	RunE: func(_ *cobra.Command, _ /* args */ []string) error {
 		zapLogger := logger.With(zap.String("service", "route"))
-		logger := log.NewFactory(zapLogger).WithService("route")
+
+		telemetry, err := tracing.InitOTEL("route", otelExporter, zapLogger)
+		if err != nil {
+			return err
+		}
+		loggerProvider, err := tracing.InitLogger("route", otelExporter, zapLogger)
+		if err != nil {
+			return err
+		}
+
 		server := route.NewServer(
 			net.JoinHostPort(routeHostname, strconv.Itoa(routePort)),
-			tracing.InitOTEL("route", otelExporter, metricsFactory, logger),
-			logger,
+			telemetry.TracerProvider(),
+			log.NewFactory(zapLogger).WithLoggerProvider(loggerProvider),
 		)
 		return logError(zapLogger, server.Run())
 	},

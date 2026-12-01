@@ -18,7 +18,10 @@
 # To bump the jaeger version:
 #   docker build -f Dockerfile.hotrod --build-arg JAEGER_REF=v2.14.0 ...
 #
-ARG JAEGER_REF=main
+# Pinned to the commit of the local ./jaeger-src checkout that go.mod's
+# `replace` points at. Building against a moving `main` breaks the overlay (the
+# package layout and internal/* APIs drift), so default to the exact commit.
+ARG JAEGER_REF=0e59f03bbf839d1b65444db3573d9ce4ef54dc45
 
 # Use unpinned golang:alpine so we track whatever Go version upstream jaeger
 # currently requires (jaeger@main has been bumping aggressively). If a future
@@ -29,18 +32,36 @@ RUN apk add --no-cache git
 ENV GOTOOLCHAIN=auto
 WORKDIR /src
 ARG JAEGER_REF
-RUN git clone --depth 1 --branch ${JAEGER_REF} https://github.com/jaegertracing/jaeger.git . \
-  || git clone --depth 1 https://github.com/jaegertracing/jaeger.git .
+# Fetch by ref so a branch, tag, or commit SHA all work.
+RUN git init -q . \
+  && git remote add origin https://github.com/jaegertracing/jaeger.git \
+  && git fetch -q --depth 1 origin "${JAEGER_REF}" \
+  && git checkout -q FETCH_HEAD
 
-# Overlay our patched hotrod files over the upstream snapshot
+# Overlay our patched hotrod files over the upstream snapshot. The upstream
+# copies are removed first: COPY merges directories, which would otherwise leave
+# files we deleted (e.g. pkg/tracing/rpcmetrics/metrics.go) behind and break the
+# build.
+RUN rm -rf /src/examples/hotrod/services /src/examples/hotrod/pkg /src/examples/hotrod/cmd
 COPY services /src/examples/hotrod/services
 COPY pkg /src/examples/hotrod/pkg
 COPY cmd /src/examples/hotrod/cmd
 COPY main.go /src/examples/hotrod/main.go
 
+# Our overlay adds OpenTelemetry modules (sdk/metric, sdk/log, the OTLP
+# metric/log exporters and the log API) that the upstream hotrod go.mod does
+# not require, so bring our module files too. The local `replace` in go.mod
+# points at ./jaeger-src for local development; in the image the jaeger tree is
+# the clone at /src, i.e. two levels up from examples/hotrod.
+COPY go.mod go.sum /src/examples/hotrod/
+RUN sed -i 's#replace github.com/jaegertracing/jaeger => ./jaeger-src#replace github.com/jaegertracing/jaeger => ../..#' /src/examples/hotrod/go.mod
+
 ARG TARGETARCH
+# -mod=mod lets the build stage reconcile our go.mod with whatever upstream
+# jaeger@main currently requires (the clone can be newer than our local
+# jaeger-src checkout used for development).
 RUN cd examples/hotrod && \
-    CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH:-amd64} \
+    GOFLAGS=-mod=mod CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH:-amd64} \
     go build -o /out/hotrod-linux main.go
 
 FROM alpine:3.23.0 AS cert

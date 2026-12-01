@@ -18,21 +18,19 @@ import (
 )
 
 // NewServeMux creates a new TracedServeMux.
-func NewServeMux(copyBaggage bool, tracer trace.TracerProvider, logger log.Factory) *TracedServeMux {
+func NewServeMux(tracer trace.TracerProvider, logger log.Factory) *TracedServeMux {
 	return &TracedServeMux{
-		mux:         http.NewServeMux(),
-		copyBaggage: copyBaggage,
-		tracer:      tracer,
-		logger:      logger,
+		mux:    http.NewServeMux(),
+		tracer: tracer,
+		logger: logger,
 	}
 }
 
 // TracedServeMux is a wrapper around http.ServeMux that instruments handlers for tracing.
 type TracedServeMux struct {
-	mux         *http.ServeMux
-	copyBaggage bool
-	tracer      trace.TracerProvider
-	logger      log.Factory
+	mux    *http.ServeMux
+	tracer trace.TracerProvider
+	logger log.Factory
 }
 
 // Handle implements http.ServeMux#Handle, which is used to register new handler.
@@ -77,6 +75,8 @@ func (tm *TracedServeMux) Handle(pattern string, handler http.Handler) {
 					return "Production Traffic"
 				case "cascading_failure":
 					return "Flash-Sale Meltdown"
+				case "error_zoo":
+					return "Error Zoo"
 				}
 				return "Request Ride"
 			}
@@ -141,6 +141,8 @@ func demoFindingFor(scenarioID string) string {
 		return "Mixed production traffic — a realistic blend of healthy, failed, and slow requests."
 	case "cascading_failure":
 		return "Cascading failure — a customer-database outage propagates up to the dispatch entry point."
+	case "error_zoo":
+		return "Error Zoo — many failure modes at once; compare exception.type, error.category, and handled vs. failed."
 	}
 	return ""
 }

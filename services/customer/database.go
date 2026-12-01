@@ -6,16 +6,14 @@ package customer
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"runtime/debug"
 
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/delay"
+	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/exceptions"
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/log"
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/tracing"
 	"github.com/jaegertracing/jaeger/examples/hotrod/services/config"
@@ -23,7 +21,7 @@ import (
 )
 
 // ErrCustomerNotFound is returned when a customer is not found.
-var ErrCustomerNotFound = errors.New("invalid customer ID")
+var ErrCustomerNotFound = exceptions.ErrCustomerNotFound
 
 // database simulates Customer repository implemented on top of an SQL database
 type database struct {
@@ -91,18 +89,39 @@ func (d *database) Get(ctx context.Context, customerID int) (*Customer, error) {
 	fastCustomer := tracing.BaggageItem(ctx, "tg.fast_customer") == "1"
 	skipCustomerWork := clean || fastCustomer
 
+	// Explicit fault injection (the "Error Zoo" scenario). These win over
+	// tg.clean/tg.fast_customer because they are deliberate failures, not
+	// latency suppression.
+	lockTimeout := tracing.BaggageItem(ctx, "chaos.lock_timeout") == "1"
+	dbTimeout := tracing.BaggageItem(ctx, "chaos.db_timeout") == "1"
+
 	// LOCAL PATCH (hotrod): the "Flash-Sale Meltdown" scenario sets
 	// `tg.cascade=1` — simulate the customer database being DOWN, so every lookup
 	// fails FAST here (before acquiring the connection / mutex) and the error
 	// cascades up: Fetch Customer Record -> Lookup Customer Profile -> dispatch.
 	if tracing.BaggageItem(ctx, "tg.cascade") == "1" {
-		err := errors.New("customer database unavailable")
-		d.logger.For(ctx).Error(fmt.Sprintf("Customer database outage while loading customer %d", customerID), zap.Int("customer_id", customerID), zap.Error(err))
-		span.RecordError(err, trace.WithAttributes(
-			attribute.String("exception.stacktrace", string(debug.Stack())),
-		))
-		span.SetStatus(codes.Error, err.Error())
+		err := exceptions.NewDatabaseUnavailable("customer database unavailable")
+		d.logger.For(ctx).Error(
+			fmt.Sprintf("Customer database outage while loading customer %d", customerID),
+			exceptions.LogFields(err, zap.Int("customer_id", customerID))...,
+		)
+		exceptions.Record(span, err)
 		return nil, err
+	}
+
+	// lockTimeout simulates a connection pool that never hands out a
+	// connection: the caller gives up while queued for the lock.
+	if lockTimeout {
+		_, lockSpan := d.tracer.Start(ctx, "Acquire customer-table lock", trace.WithSpanKind(trace.SpanKindInternal))
+		delay.Sleep(config.MySQLGetDelay, 0)
+		lockErr := exceptions.NewLockAcquisitionTimeout(
+			fmt.Sprintf("timed out waiting for the customer-table lock (customer %d)", customerID),
+		)
+		lockSpan.SetAttributes(attribute.Int64("mutex.wait_ms", config.MySQLGetDelay.Milliseconds()))
+		exceptions.Record(lockSpan, lockErr)
+		lockSpan.End()
+		d.logger.For(ctx).Error("customer-table lock timeout", exceptions.LogFields(lockErr, zap.Int("customer_id", customerID))...)
+		return nil, lockErr
 	}
 
 	if !skipCustomerWork && !config.MySQLMutexDisabled {
@@ -124,17 +143,28 @@ func (d *database) Get(ctx context.Context, customerID int) (*Customer, error) {
 		delay.Sleep(config.MySQLGetDelay, config.MySQLGetDelayStdDev)
 	}
 
+	// dbTimeout simulates the query exceeding its deadline after the
+	// connection was acquired and the statement was sent.
+	if dbTimeout {
+		delay.Sleep(config.MySQLGetDelay, 0)
+		queryErr := exceptions.NewDatabaseQueryTimeout(
+			fmt.Sprintf("customer query exceeded its deadline (customer %d)", customerID),
+		)
+		span.SetAttributes(attribute.Int64("db.query.duration_ms", config.MySQLGetDelay.Milliseconds()))
+		exceptions.Record(span, queryErr)
+		d.logger.For(ctx).Error("customer query timeout", exceptions.LogFields(queryErr, zap.Int("customer_id", customerID))...)
+		return nil, queryErr
+	}
+
 	if customer, ok := d.customers[customerID]; ok {
 		d.logger.For(ctx).Debug(fmt.Sprintf("Database query execution finished successfully for customer %d (%s)", customerID, customer.Name), zap.Int("customer_id", customerID))
 		return customer, nil
 	}
 
-	d.logger.For(ctx).Warn(fmt.Sprintf("Customer lookup failed: record not found in database for customer %d", customerID), zap.Int("customer_id", customerID))
-	span.RecordError(ErrCustomerNotFound,
-		trace.WithAttributes(
-			attribute.String("exception.stacktrace", string(debug.Stack())),
-		),
+	d.logger.For(ctx).Warn(
+		fmt.Sprintf("Customer lookup failed: record not found in database for customer %d", customerID),
+		exceptions.LogFields(ErrCustomerNotFound, zap.Int("customer_id", customerID))...,
 	)
-	span.SetStatus(codes.Error, ErrCustomerNotFound.Error())
+	exceptions.Record(span, ErrCustomerNotFound)
 	return nil, ErrCustomerNotFound
 }

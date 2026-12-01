@@ -13,14 +13,9 @@ import (
 
 	"github.com/jaegertracing/jaeger/examples/hotrod/services/config"
 	"github.com/jaegertracing/jaeger/internal/jaegerclientenv2otel"
-	"github.com/jaegertracing/jaeger/internal/metrics"
-	"github.com/jaegertracing/jaeger/internal/metrics/prometheus"
 )
 
-var (
-	logger         *zap.Logger
-	metricsFactory metrics.Factory
-)
+var logger *zap.Logger
 
 // RootCmd represents the base command when called without any subcommands
 var RootCmd = &cobra.Command{
@@ -60,8 +55,6 @@ func onInitialize() {
 	logger, _ = zap.NewDevelopment(zapOptions...)
 
 	jaegerclientenv2otel.MapJaegerToOtelEnvVars(logger)
-
-	metricsFactory = prometheus.New().Namespace(metrics.NSOptions{Name: "hotrod", Tags: nil})
 
 	if config.MySQLGetDelay != fixDBConnDelay {
 		logger.Info("fix: overriding MySQL query delay", zap.Duration("old", config.MySQLGetDelay), zap.Duration("new", fixDBConnDelay))

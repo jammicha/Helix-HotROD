@@ -5,11 +5,8 @@
 package log
 
 import (
-	"bytes"
-	"encoding/json"
+	"context"
 	"fmt"
-	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -17,16 +14,19 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	otellog "go.opentelemetry.io/otel/log"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
 
+const instrumentationScope = "github.com/jaegertracing/jaeger/examples/hotrod/pkg/log"
+
 type spanLogger struct {
-	logger      *zap.Logger
-	span        trace.Span
-	spanFields  []zapcore.Field
-	serviceName string
+	logger     *zap.Logger
+	span       trace.Span
+	spanFields []zapcore.Field
+	provider   otellog.LoggerProvider
 }
 
 func (sl spanLogger) Debug(msg string, fields ...zapcore.Field) {
@@ -57,7 +57,7 @@ func (sl spanLogger) Fatal(msg string, fields ...zapcore.Field) {
 
 // With creates a child logger, and optionally adds some context fields to that logger.
 func (sl spanLogger) With(fields ...zapcore.Field) Logger {
-	return spanLogger{logger: sl.logger.With(fields...), span: sl.span, spanFields: sl.spanFields, serviceName: sl.serviceName}
+	return spanLogger{logger: sl.logger.With(fields...), span: sl.span, spanFields: sl.spanFields, provider: sl.provider}
 }
 
 func (sl spanLogger) logToSpan(level, msg string, fields ...zapcore.Field) {
@@ -73,13 +73,10 @@ func (sl spanLogger) logToSpan(level, msg string, fields ...zapcore.Field) {
 		trace.WithAttributes(attrs...),
 	)
 
-	var traceID, spanID string
-	if sl.span != nil && sl.span.SpanContext().IsValid() {
-		sc := sl.span.SpanContext()
-		traceID = sc.TraceID().String()
-		spanID = sc.SpanID().String()
-	}
-	exportLogRecord(level, msg, traceID, spanID, sl.serviceName, attrs)
+	// Carry the span in the context so the OTel logs SDK records trace_id /
+	// span_id, letting a backend pivot from this log straight to the trace.
+	ctx := trace.ContextWithSpan(context.Background(), sl.span)
+	exportLogRecord(ctx, sl.provider, level, msg, attrs)
 }
 
 // otelSeverity maps a zap level string to the OTel log data model severity text and number.
@@ -99,6 +96,69 @@ func otelSeverity(level string) (string, int) {
 	default:
 		return "TRACE", 1
 	}
+}
+
+// exportLogRecord emits a log record through the OpenTelemetry logs SDK.
+func exportLogRecord(ctx context.Context, provider otellog.LoggerProvider, level, msg string, attrs []attribute.KeyValue) {
+	if provider == nil || shouldSkipLogExport(level, msg) {
+		return
+	}
+
+	sev, sevNum := otelSeverity(level)
+
+	var record otellog.Record
+	now := time.Now()
+	record.SetTimestamp(now)
+	record.SetObservedTimestamp(now)
+	record.SetSeverityText(sev)
+	record.SetSeverity(otellog.Severity(sevNum))
+	record.SetBody(otellog.StringValue(msg))
+
+	kvAttrs := make([]otellog.KeyValue, 0, len(attrs))
+	for _, attr := range attrs {
+		kvAttrs = append(kvAttrs, otellog.KeyValueFromAttribute(attr))
+	}
+	record.AddAttributes(kvAttrs...)
+
+	provider.Logger(instrumentationScope).Emit(ctx, record)
+}
+
+var infoDebugCounter uint64
+
+// shouldSkipLogExport suppresses extremely verbose messages and samples the
+// remaining debug/info records at 10%, keeping startup milestones at 100%.
+func shouldSkipLogExport(level, msg string) bool {
+	if level != "debug" && level != "info" {
+		return false
+	}
+
+	msgLower := strings.ToLower(msg)
+	// Exclude extremely verbose, redundant details entirely.
+	if strings.Contains(msgLower, "profile from cache") ||
+		strings.Contains(msgLower, "cache hit") ||
+		strings.Contains(msgLower, "got driver's id") ||
+		strings.Contains(msgLower, "database session") ||
+		strings.Contains(msgLower, "connection mutex acquired") ||
+		strings.Contains(msgLower, "query execution finished") ||
+		strings.Contains(msgLower, "http request received") ||
+		strings.Contains(msgLower, "raw http headers") ||
+		strings.Contains(msgLower, "parsed otel baggage") ||
+		strings.Contains(msgLower, "route calculation") ||
+		strings.Contains(msgLower, "waiting for lock behind") ||
+		strings.Contains(msgLower, "acquired lock;") {
+		return true
+	}
+
+	// Keep startup milestones (100% rate) but sample everything else.
+	if !strings.Contains(msgLower, "starting") &&
+		!strings.Contains(msgLower, "fix:") &&
+		!strings.Contains(msgLower, "overriding") &&
+		!strings.Contains(msgLower, "changing") {
+		if atomic.AddUint64(&infoDebugCounter, 1)%10 != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func logFieldsToOTelAttrs(fields []zapcore.Field) []attribute.KeyValue {
@@ -209,190 +269,3 @@ func (e *bridgeFieldEncoder) AddUintptr(key string, value uintptr) {
 
 func (*bridgeFieldEncoder) AddReflected(string /* key */, any /* value */) error { return nil }
 func (*bridgeFieldEncoder) OpenNamespace(string /* key */)                       {}
-
-// --- Standard OTLP Log Exporting ---
-
-type OTLPLogRequest struct {
-	ResourceLogs []ResourceLog `json:"resourceLogs"`
-}
-
-type ResourceLog struct {
-	Resource Resource     `json:"resource"`
-	ScopeLogs []ScopeLog  `json:"scopeLogs"`
-}
-
-type Resource struct {
-	Attributes []KeyValue `json:"attributes"`
-}
-
-type KeyValue struct {
-	Key   string `json:"key"`
-	Value Value  `json:"value"`
-}
-
-type Value struct {
-	StringValue *string  `json:"stringValue,omitempty"`
-	IntValue    *int64   `json:"intValue,omitempty"`
-	DoubleValue *float64 `json:"doubleValue,omitempty"`
-	BoolValue   *bool    `json:"boolValue,omitempty"`
-}
-
-type ScopeLog struct {
-	Scope      Scope       `json:"scope"`
-	LogRecords []LogRecord `json:"logRecords"`
-}
-
-type Scope struct {
-	Name string `json:"name"`
-}
-
-type LogRecord struct {
-	TimeUnixNano         string     `json:"timeUnixNano"`
-	ObservedTimeUnixNano string     `json:"observedTimeUnixNano"`
-	SeverityText         string     `json:"severityText"`
-	SeverityNumber       int        `json:"severityNumber"`
-	Body                 Value      `json:"body"`
-	Attributes           []KeyValue `json:"attributes,omitempty"`
-	TraceID              string     `json:"traceId,omitempty"`
-	SpanID               string     `json:"spanId,omitempty"`
-}
-
-var (
-	otlpLogsURL      string
-	otlpHTTPClient   = &http.Client{Timeout: 2 * time.Second}
-	infoDebugCounter uint64
-)
-
-func init() {
-	endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
-	if endpoint == "" {
-		endpoint = "http://otel-collector:4318"
-	}
-	// Strip trailing slash if present
-	if len(endpoint) > 0 && endpoint[len(endpoint)-1] == '/' {
-		endpoint = endpoint[:len(endpoint)-1]
-	}
-	// Append standard OTLP/HTTP logs path
-	if !strings.HasSuffix(endpoint, "/v1/logs") {
-		otlpLogsURL = endpoint + "/v1/logs"
-	} else {
-		otlpLogsURL = endpoint
-	}
-}
-
-func exportLogRecord(level, msg string, traceID, spanID string, serviceName string, attrs []attribute.KeyValue) {
-	if level == "debug" || level == "info" {
-		msgLower := strings.ToLower(msg)
-		// Exclude extremely verbose, redundant details entirely
-		if strings.Contains(msgLower, "profile from cache") ||
-			strings.Contains(msgLower, "cache hit") ||
-			strings.Contains(msgLower, "got driver's id") ||
-			strings.Contains(msgLower, "database session") ||
-			strings.Contains(msgLower, "connection mutex acquired") ||
-			strings.Contains(msgLower, "query execution finished") ||
-			strings.Contains(msgLower, "http request received") ||
-			strings.Contains(msgLower, "raw http headers") ||
-			strings.Contains(msgLower, "parsed otel baggage") ||
-			strings.Contains(msgLower, "route calculation") ||
-			strings.Contains(msgLower, "waiting for lock behind") ||
-			strings.Contains(msgLower, "acquired lock;") {
-			return
-		}
-
-		// Keep startup milestones (100% rate) but sample all other debug/info logs at 10% rate
-		if !strings.Contains(msgLower, "starting") &&
-			!strings.Contains(msgLower, "fix:") &&
-			!strings.Contains(msgLower, "overriding") &&
-			!strings.Contains(msgLower, "changing") {
-			count := atomic.AddUint64(&infoDebugCounter, 1)
-			if count%10 != 0 {
-				return
-			}
-		}
-	}
-	if serviceName == "" {
-		serviceName = "hotrod"
-	}
-
-	now := time.Now()
-	timeStr := strconv.FormatInt(now.UnixNano(), 10)
-
-	sev, sevNum := otelSeverity(level)
-
-	// Convert attributes
-	otlpAttrs := make([]KeyValue, 0, len(attrs))
-	for _, attr := range attrs {
-		var val Value
-		switch attr.Value.Type() {
-		case attribute.STRING:
-			s := attr.Value.AsString()
-			val.StringValue = &s
-		case attribute.INT64:
-			i := attr.Value.AsInt64()
-			val.IntValue = &i
-		case attribute.FLOAT64:
-			f := attr.Value.AsFloat64()
-			val.DoubleValue = &f
-		case attribute.BOOL:
-			b := attr.Value.AsBool()
-			val.BoolValue = &b
-		default:
-			s := attr.Value.Emit()
-			val.StringValue = &s
-		}
-		otlpAttrs = append(otlpAttrs, KeyValue{
-			Key:   string(attr.Key),
-			Value: val,
-		})
-	}
-
-	bodyStr := msg
-	record := LogRecord{
-		TimeUnixNano:         timeStr,
-		ObservedTimeUnixNano: timeStr,
-		SeverityText:         sev,
-		SeverityNumber:       sevNum,
-		Body:                 Value{StringValue: &bodyStr},
-		Attributes:           otlpAttrs,
-		TraceID:              traceID,
-		SpanID:               spanID,
-	}
-
-	// Prepare Resource attributes
-	ns := "hotrod"
-	env := "production"
-	ver := "1.0.0"
-	resAttrs := []KeyValue{
-		{Key: "service.name", Value: Value{StringValue: &serviceName}},
-		{Key: "service.namespace", Value: Value{StringValue: &ns}},
-		{Key: "deployment.environment", Value: Value{StringValue: &env}},
-		{Key: "service.version", Value: Value{StringValue: &ver}},
-	}
-
-	req := OTLPLogRequest{
-		ResourceLogs: []ResourceLog{
-			{
-				Resource: Resource{Attributes: resAttrs},
-				ScopeLogs: []ScopeLog{
-					{
-						Scope:      Scope{Name: "hotrod-logger"},
-						LogRecords: []LogRecord{record},
-					},
-				},
-			},
-		},
-	}
-
-	payload, err := json.Marshal(req)
-	if err != nil {
-		return
-	}
-
-	go func() {
-		resp, err := otlpHTTPClient.Post(otlpLogsURL, "application/json", bytes.NewReader(payload))
-		if err != nil {
-			return
-		}
-		defer resp.Body.Close()
-	}()
-}

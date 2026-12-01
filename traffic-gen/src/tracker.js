@@ -24,11 +24,12 @@ export function createTracker({ maxInFlight, historyLimit = 20 } = {}) {
 
     // scenario state
     isActive: (id) => Boolean(scenarioState.get(id)?.active),
-    markStart: (id, { runId, mode }) => {
+    markStart: (id, { runId, mode, clean }) => {
       scenarioState.set(id, {
         active: true,
         runId,
         mode,
+        clean: Boolean(clean),
         startedAt: new Date().toISOString(),
         sent: 0,
         errors: 0,

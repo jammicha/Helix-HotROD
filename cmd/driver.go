@@ -12,6 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/log"
+	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/tracing"
 	"github.com/jaegertracing/jaeger/examples/hotrod/services/driver"
 )
 
@@ -22,12 +23,28 @@ var driverCmd = &cobra.Command{
 	Long:  `Starts Driver service.`,
 	RunE: func(_ *cobra.Command, _ /* args */ []string) error {
 		zapLogger := logger.With(zap.String("service", "driver"))
-		logger := log.NewFactory(zapLogger).WithService("driver")
+
+		telemetry, err := tracing.InitOTEL("driver", otelExporter, zapLogger)
+		if err != nil {
+			return err
+		}
+		// The Redis cache is traced as its own service, simulating a separately
+		// instrumented process.
+		redisTelemetry, err := tracing.InitOTEL("redis-manual", otelExporter, zapLogger)
+		if err != nil {
+			return err
+		}
+		loggerProvider, err := tracing.InitLogger("driver", otelExporter, zapLogger)
+		if err != nil {
+			return err
+		}
+
 		server := driver.NewServer(
 			net.JoinHostPort(driverHostname, strconv.Itoa(driverPort)),
-			otelExporter,
-			metricsFactory,
-			logger,
+			telemetry.TracerProvider(),
+			telemetry.MeterProvider(),
+			redisTelemetry.Tracer("redis-manual"),
+			log.NewFactory(zapLogger).WithLoggerProvider(loggerProvider),
 		)
 		return logError(zapLogger, server.Run())
 	},

@@ -13,11 +13,11 @@ import (
 	"net/http"
 	"time"
 
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/delay"
+	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/exceptions"
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/httperr"
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/log"
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/tracing"
@@ -53,7 +53,7 @@ func (s *Server) Run() error {
 }
 
 func (s *Server) createServeMux() http.Handler {
-	mux := tracing.NewServeMux(false, s.tracer, s.logger)
+	mux := tracing.NewServeMux(s.tracer, s.logger)
 	mux.Handle("/route", http.HandlerFunc(s.route))
 	mux.Handle("/debug/vars", http.HandlerFunc(movedToFrontend))
 	mux.Handle("/metrics", http.HandlerFunc(movedToFrontend))
@@ -92,9 +92,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	data, err := json.Marshal(response)
 	if httperr.HandleError(w, err, http.StatusInternalServerError) {
 		span := trace.SpanFromContext(ctx)
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		s.logger.For(ctx).Error("cannot marshal response", zap.Error(err))
+		exceptions.Record(span, err)
+		s.logger.For(ctx).Error("cannot marshal response", exceptions.LogFields(err)...)
 		return
 	}
 

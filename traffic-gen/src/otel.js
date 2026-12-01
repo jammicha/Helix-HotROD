@@ -100,7 +100,11 @@ export async function withIteration({ iteration, targetCustomerId, baggageEntrie
     // Inject synthetic chaos error inside the trace
     if (errorRate && Math.random() * 100 < Number(errorRate)) {
       iterSpan.addEvent('chaos.inject_error', { 'chaos.error_rate': Number(errorRate) });
-      throw new Error(`Synthetic Chaos Error (rate: ${errorRate}%)`);
+      const err = new Error(`Synthetic Chaos Error (rate: ${errorRate}%)`);
+      // The JS SDK uses err.name for `exception.type`. A stable name keeps this
+      // out of the generic "Error" bucket in an exceptions dashboard.
+      err.name = 'SyntheticChaosError';
+      throw err;
     }
 
     const result = await context.with(iterCtx, fn, undefined, iterSpan);
@@ -108,10 +112,12 @@ export async function withIteration({ iteration, targetCustomerId, baggageEntrie
   } catch (err) {
     iterSpan.recordException(err);
     iterSpan.setStatus({ code: SpanStatusCode.ERROR, message: err.message });
+    // Mirror the Go classification so dashboards can group traffic-generator
+    // failures with hotrod failures using the same dimensions.
+    iterSpan.setAttribute('error.category', err.name === 'SyntheticChaosError' ? 'chaos' : 'internal');
+    iterSpan.setAttribute('error.handled', false);
     throw err;
   } finally {
     iterSpan.end();
   }
 }
-
-export { trace as _trace, context as _context }; // exposed for tests if needed

@@ -11,14 +11,13 @@ import (
 	"strconv"
 	"time"
 
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 
+	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/exceptions"
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/httperr"
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/log"
 	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/tracing"
-	"github.com/jaegertracing/jaeger/internal/metrics"
 )
 
 // Server implements Customer service
@@ -30,13 +29,13 @@ type Server struct {
 }
 
 // NewServer creates a new customer.Server
-func NewServer(hostPort string, otelExporter string, metricsFactory metrics.Factory, logger log.Factory) *Server {
+func NewServer(hostPort string, tracer trace.TracerProvider, mysqlTracer trace.Tracer, logger log.Factory) *Server {
 	return &Server{
 		hostPort: hostPort,
-		tracer:   tracing.InitOTEL("customer", otelExporter, metricsFactory, logger),
+		tracer:   tracer,
 		logger:   logger,
 		database: newDatabase(
-			tracing.InitOTEL("mysql", otelExporter, metricsFactory, logger).Tracer("mysql"),
+			mysqlTracer,
 			logger.With(zap.String("component", "mysql")),
 		),
 	}
@@ -55,7 +54,7 @@ func (s *Server) Run() error {
 }
 
 func (s *Server) createServeMux() http.Handler {
-	mux := tracing.NewServeMux(false, s.tracer, s.logger)
+	mux := tracing.NewServeMux(s.tracer, s.logger)
 	mux.Handle("/customer", http.HandlerFunc(s.customer))
 	return mux
 }
@@ -82,18 +81,16 @@ func (s *Server) customer(w http.ResponseWriter, r *http.Request) {
 	}
 	if httperr.HandleError(w, err, http.StatusInternalServerError) {
 		span := trace.SpanFromContext(ctx)
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		s.logger.For(ctx).Error("request failed", zap.Error(err))
+		exceptions.Record(span, err)
+		s.logger.For(ctx).Error("request failed", exceptions.LogFields(err)...)
 		return
 	}
 
 	data, err := json.Marshal(response)
 	if httperr.HandleError(w, err, http.StatusInternalServerError) {
 		span := trace.SpanFromContext(ctx)
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		s.logger.For(ctx).Error("cannot marshal response", zap.Error(err))
+		exceptions.Record(span, err)
+		s.logger.For(ctx).Error("cannot marshal response", exceptions.LogFields(err)...)
 		return
 	}
 

@@ -5,7 +5,7 @@ import { scenarios, getScenario, SCENARIO_IDS } from '../src/scenarios.js';
 const VALID_IDS = [123, 567, 392, 731];
 
 describe('scenarios catalog', () => {
-  test('exports all 7 scenarios from spec §4', () => {
+  test('exports the documented scenarios', () => {
     expect(SCENARIO_IDS).toEqual([
       'baseline',
       'error_storm',
@@ -14,6 +14,7 @@ describe('scenarios catalog', () => {
       'route_saturation',
       'mixed_load',
       'cascading_failure',
+      'error_zoo',
     ]);
   });
 
@@ -84,6 +85,29 @@ describe('nextCall — customer-id strategy', () => {
     expect(valid / 2000).toBeLessThan(0.95);
     expect(invalid / 2000).toBeGreaterThan(0.05);
     expect(invalid / 2000).toBeLessThan(0.15);
+  });
+
+  test('error_zoo cycles through every fault flag and mixes customer ids', () => {
+    const s = getScenario('error_zoo');
+    const flags = new Set();
+    let invalid = 0;
+    for (let i = 0; i < 4000; i++) {
+      const call = s.nextCall(i);
+      for (const key of Object.keys(call.baggage || {})) flags.add(key);
+      if (!VALID_IDS.includes(call.customerId)) invalid++;
+    }
+
+    expect([...flags].sort()).toEqual([
+      'chaos.db_timeout',
+      'chaos.driver_corrupt',
+      'chaos.lock_timeout',
+      'chaos.no_drivers',
+      'chaos.pool_exhausted',
+      'tg.cascade',
+    ]);
+    // ~12% invalid ids (CustomerNotFoundError), the rest valid.
+    expect(invalid).toBeGreaterThan(300);
+    expect(invalid).toBeLessThan(600);
   });
 
   test('cascading_failure uses varied valid ids', () => {

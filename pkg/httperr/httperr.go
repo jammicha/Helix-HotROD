@@ -7,6 +7,8 @@ package httperr
 import (
 	"errors"
 	"net/http"
+
+	"github.com/jaegertracing/jaeger/examples/hotrod/pkg/exceptions"
 )
 
 // StatusError is an error that also carries an HTTP status code.
@@ -39,6 +41,12 @@ func HandleError(w http.ResponseWriter, err error, defaultStatusCode int) bool {
 	var se interface{ StatusCode() int }
 	if errors.As(err, &se) {
 		statusCode = se.StatusCode()
+	}
+
+	// Advertise the domain exception type so the caller can rebuild it after
+	// crossing the HTTP boundary (see exceptions.FromTypeName).
+	if _, ok := exceptions.As(err); ok {
+		w.Header().Set(exceptions.ExceptionTypeHeader, exceptions.TypeName(err))
 	}
 
 	http.Error(w, err.Error(), statusCode)
