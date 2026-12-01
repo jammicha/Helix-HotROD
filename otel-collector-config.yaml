@@ -56,8 +56,11 @@ exporters:
   # spanmetrics connector's RED metrics).
   prometheus:
     endpoint: 0.0.0.0:8889
-    resource_to_telemetry_conversion:
-      enabled: true
+    # Convert every resource attribute (service.name, host.name, ...) into a
+    # Prometheus label. `resource_constant_labels` replaces the deprecated
+    # `resource_to_telemetry_conversion` option in collector >= 0.160.
+    resource_constant_labels:
+      included: ["*"]
   debug:
     verbosity: basic
 

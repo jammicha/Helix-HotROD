@@ -112,13 +112,8 @@ func exportLogRecord(ctx context.Context, provider otellog.LoggerProvider, level
 	record.SetObservedTimestamp(now)
 	record.SetSeverityText(sev)
 	record.SetSeverity(otellog.Severity(sevNum))
-	record.SetBody(otellog.StringValue(msg))
-
-	kvAttrs := make([]otellog.KeyValue, 0, len(attrs))
-	for _, attr := range attrs {
-		kvAttrs = append(kvAttrs, otellog.KeyValueFromAttribute(attr))
-	}
-	record.AddAttributes(kvAttrs...)
+	record.SetBody(attribute.StringValue(msg))
+	record.AddAttributes(attrs...)
 
 	provider.Logger(instrumentationScope).Emit(ctx, record)
 }

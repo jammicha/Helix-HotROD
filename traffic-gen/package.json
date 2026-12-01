@@ -3,26 +3,34 @@
   "version": "0.1.0",
   "type": "module",
   "main": "src/index.js",
+  "engines": {
+    "node": ">=22.15.0"
+  },
   "scripts": {
     "start": "node --enable-source-maps src/index.js",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@opentelemetry/api": "^1.9.0",
-    "@opentelemetry/api-logs": "^0.55.0",
-    "@opentelemetry/auto-instrumentations-node": "^0.50.0",
-    "@opentelemetry/exporter-logs-otlp-http": "^0.55.0",
-    "@opentelemetry/exporter-trace-otlp-http": "^0.55.0",
-    "@opentelemetry/resources": "^1.28.0",
-    "@opentelemetry/sdk-logs": "^0.55.0",
-    "@opentelemetry/sdk-node": "^0.55.0",
-    "@opentelemetry/semantic-conventions": "^1.28.0",
-    "express": "^4.21.0",
-    "p-limit": "^6.1.0",
-    "ulid": "^2.3.0"
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/api-logs": "^0.223.0",
+    "@opentelemetry/auto-instrumentations-node": "^0.83.1",
+    "@opentelemetry/exporter-logs-otlp-http": "^0.301.2",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.301.2",
+    "@opentelemetry/resources": "^3.1.1",
+    "@opentelemetry/sdk-logs": "^3.1.1",
+    "@opentelemetry/sdk-node": "^0.301.2",
+    "@opentelemetry/semantic-conventions": "^1.45.0",
+    "express": "^5.3.0",
+    "p-limit": "^7.3.3",
+    "ulid": "^3.0.2"
   },
   "devDependencies": {
-    "vitest": "^2.1.0"
+    "@opentelemetry/sdk-trace": "^3.1.1",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "glob": "^15.0.0",
+    "minimatch": "^11.0.10"
   }
 }

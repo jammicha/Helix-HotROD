@@ -4,7 +4,7 @@ import { createRunner } from '../src/runner.js';
 import { createTracker } from '../src/tracker.js';
 import { getScenario } from '../src/scenarios.js';
 import { startMockHotrod } from './helpers/mock-hotrod.js';
-import { NodeTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-node';
+import { TracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace';
 import { trace } from '@opentelemetry/api';
 
 // Shared OTel exporter/provider used by the span-inspection describe blocks below.
@@ -12,7 +12,7 @@ let exporter, provider;
 
 beforeAll(() => {
   exporter = new InMemorySpanExporter();
-  provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+  provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
   // Use setDelegate so we can install our provider even after other tests have
   // already triggered the global ProxyTracerProvider to set its delegate.
   trace.getTracerProvider().setDelegate(provider);

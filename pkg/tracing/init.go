@@ -136,7 +136,9 @@ func InitLogger(serviceName string, exporterType string, logger *zap.Logger) (ot
 func newResource(serviceName string) (*resource.Resource, error) {
 	res, err := resource.New(
 		context.Background(),
-		resource.WithSchemaURL(otelsemconv.SchemaURL),
+		// Let the SDK resource detectors decide the schema URL. Forcing
+		// otelsemconv.SchemaURL (pinned by the vendored jaeger tree) conflicts
+		// with the newer schema the OTel SDK's own detectors emit.
 		// NB: WithProcess() also enables the process-owner detector, which
 		// requires cgo or $USER and fataled in the scratch container. Use the
 		// individual process detectors instead.

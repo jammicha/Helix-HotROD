@@ -10,7 +10,7 @@ name: helix-hotrod
 
 services:
   jaeger:
-    image: ${REGISTRY:-}jaegertracing/jaeger:${JAEGER_VERSION:-latest}
+    image: ${REGISTRY:-}jaegertracing/jaeger:${JAEGER_VERSION:-2.23.0}
     ports:
       - "16680:16686"
       - "16690:16687"
@@ -22,7 +22,7 @@ services:
       - jaeger-example
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:${OTELCOL_VERSION:-latest}
+    image: otel/opentelemetry-collector-contrib:${OTELCOL_VERSION:-0.166.0}
     command: ["--config=/etc/otelcol/config.yaml", "--config=/etc/otelcol/helix-config.yaml"]
     volumes:
       - ./otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
@@ -66,7 +66,7 @@ services:
   # it survives the shell that started it; Ctrl-C in a terminal would not.
   demo-day:
     profiles: ["demo"]
-    image: curlimages/curl:8.10.1
+    image: curlimages/curl:8.23.0
     depends_on:
       - traffic-gen
     volumes:

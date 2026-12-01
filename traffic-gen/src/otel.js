@@ -2,7 +2,7 @@
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
-import { Resource } from '@opentelemetry/resources';
+import { resourceFromAttributes } from '@opentelemetry/resources';
 import {
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_VERSION,
@@ -19,7 +19,7 @@ const SERVICE_NAMESPACE = process.env.OTEL_SERVICE_NAMESPACE || 'hotrod';
 const DEPLOYMENT_ENV = process.env.OTEL_DEPLOYMENT_ENVIRONMENT || 'local';
 
 function buildResource() {
-  return new Resource({
+  return resourceFromAttributes({
     [ATTR_SERVICE_NAME]: SERVICE_NAME,
     [ATTR_SERVICE_VERSION]: SERVICE_VERSION,
     // OTel-standard namespace for logical service grouping in AIOps / Jaeger / etc.
@@ -44,10 +44,14 @@ export function startOtel() {
   sdk.start();
 
   // Init logs pipeline (separate from trace SDK)
-  const loggerProvider = new LoggerProvider({ resource: buildResource() });
-  loggerProvider.addLogRecordProcessor(new BatchLogRecordProcessor(new OTLPLogExporter({
-    url: `${process.env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://otel-collector:4318'}/v1/logs`,
-  })));
+  const loggerProvider = new LoggerProvider({
+    resource: buildResource(),
+    processors: [new BatchLogRecordProcessor({
+      exporter: new OTLPLogExporter({
+        url: `${process.env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://otel-collector:4318'}/v1/logs`,
+      }),
+    })],
+  });
   logs.setGlobalLoggerProvider(loggerProvider);
 
   return sdk;
