@@ -241,13 +241,21 @@ export function createRunner({ tracker, hotrodUrl, unreachableThreshold = 3, flu
       scheduleNext();
     };
 
+    // Only one tick is ever pending. Keep a single reference and clear it from
+    // one abort listener below; adding a listener per tick leaked one listener
+    // on ctrl.signal every interval until MaxListenersExceededWarning fired.
+    let pendingTimer = null;
+
     function scheduleNext() {
       if (ctrl.signal.aborted) return;
       const currentRps = getRpsAt(Date.now() - tickStart);
       const intervalMs = currentRps > 0 ? 1000 / currentRps : 1000;
-      const timer = setTimeout(tick, intervalMs);
-      ctrl.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+      pendingTimer = setTimeout(tick, intervalMs);
     }
+
+    ctrl.signal.addEventListener('abort', () => {
+      if (pendingTimer) clearTimeout(pendingTimer);
+    }, { once: true });
 
     if (duration !== 'forever') {
       const ms = Number(duration) * 1000;
