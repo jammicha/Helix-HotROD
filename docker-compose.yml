@@ -61,6 +61,22 @@ services:
     depends_on:
       - otel-collector
 
+  # Rotates scenarios so the trace store has two different windows to compare.
+  # Opt-in: `docker compose --profile demo up -d demo-day`. Runs in a container so
+  # it survives the shell that started it; Ctrl-C in a terminal would not.
+  demo-day:
+    profiles: ["demo"]
+    image: curlimages/curl:8.10.1
+    depends_on:
+      - traffic-gen
+    volumes:
+      - ./traffic-gen/demo-day.sh:/demo-day.sh:ro
+    entrypoint: ["sh", "/demo-day.sh"]
+    command: ["http://traffic-gen:8080", "900"]
+    restart: unless-stopped
+    networks:
+      - jaeger-example
+
   traffic-gen:
     build: ./traffic-gen
     ports:
