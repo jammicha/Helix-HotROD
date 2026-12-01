@@ -89,6 +89,9 @@ services:
       - LOG_LEVEL=error
       - JAEGER_UI=http://localhost:16680
     volumes:
+      # Only src/ is bind-mounted. Changes to package.json, package-lock.json,
+      # or traffic-gen/Dockerfile require `docker compose build traffic-gen`
+      # before recreating the container, or the image's node_modules stays stale.
       - ./traffic-gen/src:/app/src:ro
       - ./otel-collector-helix-config.yaml:/app/otel-collector-helix-config.yaml
       - /var/run/docker.sock:/var/run/docker.sock

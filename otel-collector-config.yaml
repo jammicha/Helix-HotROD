@@ -22,18 +22,18 @@ processors:
     trace_statements:
       - context: span
         statements:
-          - set(attributes["deployment.environment"], "production")
-          - set(attributes["demo.enriched_by"], "otel-collector")
+          - set(span.attributes["deployment.environment"], "production")
+          - set(span.attributes["demo.enriched_by"], "otel-collector")
       # Go derives exception.type from the fully-qualified Go type, e.g.
       # "github.com/.../pkg/exceptions.CustomerNotFoundError". Trim it to the
       # bare type so an exceptions dashboard groups on a short, stable name.
       - context: spanevent
         statements:
-          - replace_pattern(attributes["exception.type"], "^.*[.]", "") where name == "exception" and attributes["exception.type"] != nil
+          - replace_pattern(spanevent.attributes["exception.type"], "^.*[.]", "") where spanevent.name == "exception" and spanevent.attributes["exception.type"] != nil
     log_statements:
       - context: log
         statements:
-          - replace_pattern(attributes["exception.type"], "^.*[.]", "") where attributes["exception.type"] != nil
+          - replace_pattern(log.attributes["exception.type"], "^.*[.]", "") where log.attributes["exception.type"] != nil
 
   # Drop internal health-check and Prometheus scrape spans so they don't
   # pollute the trace backend — a common real-world collector use case.
@@ -48,7 +48,7 @@ processors:
         - 'resource.attributes["service.name"] == "traffic-generator" and status.code != 2'
 
 exporters:
-  otlp/jaeger:
+  otlp_grpc/jaeger:
     endpoint: jaeger:4317
     tls:
       insecure: true
@@ -81,7 +81,7 @@ service:
     traces/jaeger:
       receivers: [otlp]
       processors: [filter/drop_health, transform/enrich, batch]
-      exporters: [otlp/jaeger, debug, spanmetrics]
+      exporters: [otlp_grpc/jaeger, debug, spanmetrics]
 
     metrics:
       receivers: [otlp, spanmetrics]
